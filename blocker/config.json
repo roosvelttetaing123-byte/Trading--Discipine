@@ -1,0 +1,34 @@
+{
+  "port": 8765,
+  "check_every_seconds": 3,
+  "apps": {
+    "windows": [
+      "terminal64.exe",
+      "terminal.exe",
+      "TradingView.exe",
+      "cTrader.exe",
+      "NinjaTrader.exe"
+    ],
+    "darwin": [
+      "MetaTrader 5",
+      "MetaTrader 4",
+      "TradingView",
+      "cTrader"
+    ],
+    "linux": [
+      "terminal64.exe",
+      "terminal.exe",
+      "tradingview"
+    ]
+  },
+  "block_websites": false,
+  "websites": [
+    "tradingview.com",
+    "www.tradingview.com",
+    "web.metatrader.app",
+    "trade.metatrader5.com",
+    "trade.metatrader4.com"
+  ],
+  "allowed_origins": [],
+  "open_dashboard_on_block": true
+}
