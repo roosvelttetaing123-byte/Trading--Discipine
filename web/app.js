@@ -75,6 +75,11 @@
     const now = new Date();
     const market = TD.marketStatus(settings.sessions, now);
     const lock = TD.lockState(today(), rules(), now, market);
+    if (guardStatus) {
+      // The guard reads the real balance from MT5, so a typed one isn't needed to trade.
+      lock.needs = lock.needs.filter((n) => n !== 'balance');
+      lock.canTrade = !lock.dayLocked && lock.needs.length === 0 && lock.reasons.length === 0;
+    }
     const pass = TD.computePass(lock, market, now);
     return { now, market, lock, pass };
   }
@@ -95,16 +100,20 @@
     let title = 'LOCKED';
     if (pass.mode === 'manage') { cls = 'manage'; title = 'MANAGE OPEN TRADE ONLY'; }
     else if (lock.canTrade) { cls = 'ok'; title = 'READY TO TRADE'; }
+    else if (lock.dayLocked) title = 'DONE FOR TODAY';
+    else if (!lock.reasons.length && lock.needs.length) {
+      title = lock.needs.includes('checkin') ? 'LOCKED: CHECK IN FIRST' : 'LOCKED: ONE STEP LEFT';
+    }
 
     const steps = [];
-    if (lock.needs.includes('balance')) steps.push('<li>Enter today\'s starting balance below.</li>');
+    if (lock.needs.includes('balance')) steps.push('<li>Enter today\'s starting balance below (or start the desktop guard: it reads MT5).</li>');
     if (lock.needs.includes('checkin') && !lock.dayLocked) steps.push('<li><a href="#checkin">Do your emotional check-in</a>.</li>');
     if (lock.canTrade) steps.push('<li>Every trade goes through the <a href="#trade">pre-trade checklist</a> first.</li>');
 
     const marketLine = market.open
       ? `Recommended: <b>${esc(market.sessions.join(' + '))}</b> session open until <b>${fmtTime(market.until)}</b> (${fmtDur(market.until - now)} left)`
       : market.next
-        ? `Outside your recommended sessions. <b>${esc(market.nextName)}</b> opens <b>${fmtDayTime(market.next)}</b> (in ${fmtDur(market.next - now)}). You may still trade.`
+        ? `Outside your recommended sessions. <b>${esc(market.nextName)}</b> opens <b>${fmtDayTime(market.next)}</b> (in ${fmtDur(market.next - now)}). Trading is still allowed, just be extra picky.`
         : 'No recommended sessions set. Add some in Settings.';
 
     // P&L bar from -maxLoss to +target
@@ -117,11 +126,11 @@
     return `
       <section class="card status ${cls}">
         <h1>${title}</h1>
-        <p>${marketLine}</p>
         ${lock.reasons.length ? `<ul class="reasons">${lock.reasons.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
         ${steps.length ? `<ul class="steps">${steps.join('')}</ul>` : ''}
         ${pass.allowed ? `<p class="small">Trading apps unlocked until ${fmtTime(new Date(pass.until))}.</p>` : ''}
       </section>
+      <p class="card small tip">💡 ${marketLine}</p>
       ${g ? liveCard(g) : ''}
 
       <section class="card">
@@ -601,6 +610,7 @@
       market: market.open ? market.sessions : [],
     };
     const wasLocked = guardStatus && guardStatus.locked;
+    const hadGuard = !!guardStatus;
     try {
       const res = await fetch(`${API}/api/pass`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       blockerOk = res.ok;
@@ -609,7 +619,8 @@
       blockerOk = false;
       guardStatus = null;
     }
-    if (guardStatus && !!guardStatus.locked !== !!wasLocked && currentTab() === 'today') render();
+    const changed = !!guardStatus !== hadGuard || (guardStatus && !!guardStatus.locked !== !!wasLocked);
+    if (changed && currentTab() === 'today') render();
     const allowed = guardStatus ? guardStatus.allowed_now : pass.allowed;
     $('#blocker-status').innerHTML = blockerOk
       ? `🖥️ Desktop guard connected · trading apps <b>${allowed ? 'unlocked' : 'blocked'}</b>`
