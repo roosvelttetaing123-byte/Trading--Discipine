@@ -1,6 +1,6 @@
 {
   "port": 8765,
-  "check_every_seconds": 3,
+  "check_every_seconds": 2,
   "apps": {
     "windows": [
       "terminal64.exe",
@@ -21,6 +21,21 @@
       "tradingview"
     ]
   },
+  "mt5_apps": {
+    "windows": [
+      "terminal64.exe"
+    ],
+    "darwin": [
+      "MetaTrader 5"
+    ],
+    "linux": [
+      "terminal64.exe"
+    ]
+  },
+  "mt5_common_files": "",
+  "helper_grace_seconds": 90,
+  "flatten_grace_seconds": 30,
+  "require_checkin": true,
   "block_websites": false,
   "websites": [
     "tradingview.com",

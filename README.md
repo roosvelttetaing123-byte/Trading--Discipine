@@ -1,14 +1,19 @@
 # 🛡️ Trading Discipline
 
 A discipline coach for price-action traders. It stands between you and your
-trading platform and only lets you trade when:
+trading platform (built for MT5, including FTMO) and only lets you trade when:
 
-1. **The market session is open.** You choose your sessions (London, New York, Tokyo, or your own). Outside them, your trading apps get closed.
-2. **Your head is right.** An emotional check-in (sleep, confidence, calm, feelings like revenge or FOMO) must pass first. Fail it and you cool down for an hour.
-3. **The setup is real.** Every trade goes through a price-action checklist: higher-timeframe trend, key level, closed confirmation candle, stop beyond structure, minimum R:R, max risk, news, "is this in my plan?".
-4. **The day isn't done.** Hit your max daily loss or your profit target (or too many trades, or too many losses in a row) and you're locked until tomorrow.
+1. **Your head is right.** An emotional check-in (sleep, confidence, calm, feelings like revenge or FOMO) must pass first. Fail it and you cool down for an hour.
+2. **The setup is real.** Every trade goes through a price-action checklist: higher-timeframe trend, key level, closed confirmation candle, stop beyond structure, minimum R:R, max risk, news, "is this in my plan?".
+3. **The day isn't done.** The desktop guard reads your real balance and equity from MT5 and locks you out until tomorrow (05:00) when:
+   - **Target hit:** equity reaches **+3%** today. The MT5 helper closes your trades so the profit is kept, then MT5 is closed.
+   - **Giving it back:** once you've closed **+1%** or more, you fall back to half of your best. Example: best +2.4%, lock at +1.2%.
+   - **Max daily loss:** equity at **-2%**.
+   - **2 trades taken:** *Enough!* Your second trade stays open so you can manage it; once it's closed, you're locked. A 3rd trade is closed the moment it opens.
 
-Limits are frozen once your day starts. Changing them in Settings only takes effect tomorrow, so you can't "just raise the loss limit" after a bad trade.
+**There is no unlock and no same-day override.** The lock lives in the guard on your PC, not in the browser, so clearing the browser or restarting the guard doesn't reset it. Rule changes (in Settings or `blocker/rules.json`) only apply from the next day.
+
+Market sessions (London, New York) are **recommendations only**. You can trade at any hour; the app just tells you when you're outside them.
 
 ---
 
@@ -24,7 +29,19 @@ A true Android blocker would need a native app with Accessibility permission. Th
 
 ---
 
-## Setup on your PC (recommended)
+## Setup with FTMO MT5 on Windows (recommended)
+
+1. Install **Python 3.8+** from [python.org](https://www.python.org/downloads/) and tick "Add python.exe to PATH".
+2. Download this repo (green **Code** button → **Download ZIP**) and unzip it somewhere permanent, e.g. `Documents\trading-discipline`.
+3. **Install the MT5 helper:** in MT5, **File → Open Data Folder**, go to `MQL5\Experts`, and copy `mt5\TradingDiscipline.mq5` there. Back in MT5, right-click **Expert Advisors** in the Navigator → **Refresh**, then drag **TradingDiscipline** onto any one chart. Turn on **Algo Trading** (the toolbar button) so it can close trades when you're locked. It never opens trades.
+4. **Make it start with MT5:** double-click `blocker\install-autostart-windows.bat` once. The guard now runs silently in the background, restarts itself within a minute if closed, and opens the dashboard by itself whenever you start MT5.
+5. On the dashboard (**http://127.0.0.1:8765**), do your **Check-in**. MT5 stays open while the check-in is valid.
+
+If MT5 runs without the helper reporting for 90 seconds, the guard closes MT5 (it can't protect you if it can't see your trades).
+
+Your day's start balance is worked out from MT5 itself (balance minus today's closed P&L), so starting late or restarting the guard doesn't move the baseline. Deposits and withdrawals aren't counted as profit.
+
+## Setup on your PC (other platforms)
 
 You need **Python 3.8 or newer**. Windows: install from [python.org](https://www.python.org/downloads/) and tick "Add python.exe to PATH". Mac: Python 3 is usually already there (`python3 --version`).
 
@@ -41,9 +58,11 @@ You need **Python 3.8 or newer**. Windows: install from [python.org](https://www
 
 ### How the blocker decides
 
-The dashboard sends the blocker a "pass" every 10 seconds. The pass says whether you may trade and until when (end of session, check-in expiry, or midnight, whichever comes first). **No pass or an expired pass = blocked.** Every 3 seconds the blocker closes any trading app it finds while you're blocked, and pops the dashboard up so you can see why.
+The guard checks every 2 seconds. It closes your trading apps when:
 
-If you have a trade open (logged in the journal and not closed yet), the platform stays usable so you can manage it, even after the session ends. Close the trade in the **Journal** to lock again.
+- **the day is locked** (target, give-back, max loss, 2 trades). It first gives the MT5 helper up to 30 seconds to close your positions, then closes MT5, and keeps closing it if you reopen it until 05:00;
+- **MT5 runs without the helper** for 90 seconds;
+- **your check-in isn't valid** (none yet, failed, or expired). Open MT5 positions stay manageable in that case.
 
 ### Which apps get closed
 
@@ -75,16 +94,18 @@ Then set up Focus mode / Screen Time as in the table above so the phone apps are
 
 ---
 
-## Default rules (change in Settings)
+## Default rules (change in Settings, applies next day)
 
 | Rule | Default |
 |---|---|
-| Sessions | London 08:00–12:00 London time (15:00–19:00 Phnom Penh in winter), New York 08:30–12:00 NY time (20:30–00:00 Phnom Penh in winter). Tokyo available but off. |
-| Max daily loss | 2 % |
-| Daily profit target | 3 % |
+| Recommended sessions (advice only) | London 08:00–12:00 London time (15:00–19:00 Phnom Penh in winter), New York 08:30–12:00 NY time (20:30–00:00 Phnom Penh in winter). Tokyo available but off. |
+| Daily profit target (hard lock, trades closed) | +3 % |
+| Give-back lock | arms at +1 % closed, locks after giving back half of your best |
+| Max daily loss (hard lock) | 2 % |
+| Max trades per day (hard lock) | 2 |
+| New day starts | 05:00 your time |
 | Max risk per trade | 1 % |
 | Minimum R:R | 1:2 |
-| Max trades per day | 3 |
 | Stop after losses in a row | 2 |
 | Check-in: min confidence / calm | 6 / 10 each |
 | Check-in valid for | 3 hours |
@@ -98,11 +119,11 @@ Session times are stored in the market's own time zone, so London and New York d
 
 ## Your data
 
-Everything is stored in your browser (localStorage) on that device. Nothing is sent anywhere except to the blocker on your own computer. Use **Journal → Export** to back it up.
+The day's locks and MT5 numbers are kept by the guard in `blocker/data/` on your PC. The journal and check-ins are stored in your browser (localStorage) on that device. Nothing is sent anywhere except to the blocker on your own computer. Use **Journal → Export** to back it up.
 
 ## Honest limits
 
-This is a discipline tool, not a prison. You can close the blocker or change settings for tomorrow. It works because it adds friction and makes you answer honestly at the moment you're most likely to break your rules. For extra strength, have someone you trust hold your Screen Time / admin password.
+Once a day is locked there is nothing in the app that unlocks it. Someone determined could still uninstall the autostart task, delete `blocker/data/`, or remove the helper and reinstall MT5. The point is that every one of those takes deliberate minutes, not one click in a weak moment. It works because it adds friction and makes you answer honestly at the moment you're most likely to break your rules. For extra strength, have someone you trust hold your Screen Time / admin password.
 
 ## For developers
 
@@ -110,8 +131,10 @@ This is a discipline tool, not a prison. You can close the blocker or change set
 web/        the app (plain HTML/CSS/JS, no build step)
   logic.js  all rules: sessions, check-in, setup checklist, daily limits
   app.js    UI
-blocker/    guard.py (Python stdlib only), config.json, start scripts
-tests/      node --test tests/*.test.js
+blocker/    guard.py (Python stdlib only), daylock.py (the daily locks),
+            rules.json, config.json, start/autostart scripts
+mt5/        TradingDiscipline.mq5 (reports to the guard, closes trades on lock)
+tests/      logic.test.js (node --test), test_guard.py (python3 -m unittest)
 ```
 
 Run tests: `npm test` (Node 18+). Run locally: `python3 blocker/guard.py`.

@@ -11,7 +11,8 @@
   // ---------- defaults ----------
 
   const DEFAULT_SETTINGS = {
-    // Sessions are defined in the market's own time zone, so daylight-saving
+    // Sessions are RECOMMENDED trading windows, not locks: you may trade any
+    // hour. They are defined in the market's own time zone, so daylight-saving
     // shifts are handled automatically. Shown to you in your local time.
     sessions: [
       { id: 'london', name: 'London', tz: 'Europe/London', start: '08:00', end: '12:00', days: [1, 2, 3, 4, 5], enabled: true },
@@ -20,9 +21,11 @@
     ],
     maxDailyLossPct: 2,      // lock the day when P&L <= -2 %
     dailyTargetPct: 3,       // lock the day when P&L >= +3 %
+    givebackArmPct: 1,       // once up this much (closed P&L)...
+    givebackShare: 0.5,      // ...lock if you give back this share of it
     maxRiskPerTradePct: 1,   // a single trade may risk at most 1 %
     minRR: 2,                // minimum reward:risk
-    maxTradesPerDay: 3,
+    maxTradesPerDay: 2,
     maxConsecutiveLosses: 2,
     minConfidence: 6,        // 1–10
     minCalm: 6,              // 1–10
@@ -312,10 +315,13 @@
       needs.push('checkin');
     }
 
-    if (market && !market.open) reasons.push('Market session is closed.');
+    // Sessions are advice only. Trading outside them is allowed.
+    const advice = market && !market.open
+      ? 'Outside your recommended sessions. Liquidity is thinner and setups are weaker. Be extra picky.'
+      : null;
 
-    const canTrade = !dayLocked && needs.length === 0 && reasons.length === 0 && !!(market && market.open);
-    return { canTrade, dayLocked, needs, reasons, checkinValidUntil, stats: s };
+    const canTrade = !dayLocked && needs.length === 0 && reasons.length === 0;
+    return { canTrade, dayLocked, needs, reasons, advice, checkinValidUntil, stats: s };
   }
 
   /** Pass sent to the desktop blocker: allowed until when. */
@@ -326,9 +332,8 @@
       return { allowed: true, until: now.getTime() + 15 * MINUTE, mode: 'manage' };
     }
     if (!lock.canTrade) return { allowed: false, until: 0 };
-    let until = market.until.getTime();
+    let until = nextLocalMidnight(now).getTime();
     if (lock.checkinValidUntil) until = Math.min(until, lock.checkinValidUntil.getTime());
-    until = Math.min(until, nextLocalMidnight(now).getTime());
     return { allowed: true, until, mode: 'trade' };
   }
 

@@ -67,3 +67,5 @@ legend { font-size: .9rem; margin-bottom: .4rem; width: 100%; }
 .sess { border: 1px solid var(--line); border-radius: 10px; padding: .5rem .7rem; margin: .5rem 0; }
 .foot { position: fixed; bottom: 0; left: 0; right: 0; background: #0b1222; border-top: 1px solid var(--line); padding: .5rem 1rem; padding-bottom: max(.5rem, env(safe-area-inset-bottom)); font-size: .85rem; color: var(--muted); text-align: center; }
 .toast { position: fixed; bottom: 3.5rem; left: 50%; transform: translateX(-50%); background: #1d4ed8; padding: .7rem 1rem; border-radius: 10px; z-index: 10; }
+.status.enough { text-align: center; padding: 2rem 1rem; }
+.status.enough h1 { font-size: 3rem; letter-spacing: .02em; margin: .2em 0 .4em; }

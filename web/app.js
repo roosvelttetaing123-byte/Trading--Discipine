@@ -88,6 +88,9 @@
     const d = today();
     const s = lock.stats;
 
+    const g = guardStatus;
+    if (g && g.locked) return lockedView(g);
+
     let cls = 'locked';
     let title = 'LOCKED';
     if (pass.mode === 'manage') { cls = 'manage'; title = 'MANAGE OPEN TRADE ONLY'; }
@@ -99,10 +102,10 @@
     if (lock.canTrade) steps.push('<li>Every trade goes through the <a href="#trade">pre-trade checklist</a> first.</li>');
 
     const marketLine = market.open
-      ? `<b>${esc(market.sessions.join(' + '))}</b> session open until <b>${fmtTime(market.until)}</b> (${fmtDur(market.until - now)} left)`
+      ? `Recommended: <b>${esc(market.sessions.join(' + '))}</b> session open until <b>${fmtTime(market.until)}</b> (${fmtDur(market.until - now)} left)`
       : market.next
-        ? `Market closed. <b>${esc(market.nextName)}</b> opens <b>${fmtDayTime(market.next)}</b> (in ${fmtDur(market.next - now)})`
-        : 'No sessions enabled. Add one in Settings.';
+        ? `Outside your recommended sessions. <b>${esc(market.nextName)}</b> opens <b>${fmtDayTime(market.next)}</b> (in ${fmtDur(market.next - now)}). You may still trade.`
+        : 'No recommended sessions set. Add some in Settings.';
 
     // P&L bar from -maxLoss to +target
     const lo = -r.maxDailyLossPct;
@@ -119,6 +122,7 @@
         ${steps.length ? `<ul class="steps">${steps.join('')}</ul>` : ''}
         ${pass.allowed ? `<p class="small">Trading apps unlocked until ${fmtTime(new Date(pass.until))}.</p>` : ''}
       </section>
+      ${g ? liveCard(g) : ''}
 
       <section class="card">
         <h2>Today's account</h2>
@@ -148,6 +152,41 @@
         ${sessionTable(now)}
       </section>`;
   };
+
+  // ---------- live MT5 day (owned by the desktop guard) ----------
+  function liveCard(g) {
+    const r = g.rules;
+    const next = g.tomorrow_rules;
+    const fmtPct = (x) => `${x >= 0 ? '+' : ''}${Number(x).toFixed(2)}%`;
+    const giveAt = g.peak_pct >= r.giveback_arm_pct ? fmtPct(g.peak_pct * (1 - r.giveback_share)) : null;
+    return `
+      <section class="card">
+        <h2>Live from MT5 ${g.helper_connected ? '' : '<span class="warn">(helper not connected)</span>'}</h2>
+        <div class="stats">
+          <div><b>${fmtPct(g.pnl_pct)}</b><span>today (equity)</span></div>
+          <div><b>${g.trades}/${r.max_trades_per_day}</b><span>trades</span></div>
+          <div><b>${fmtPct(g.peak_pct)}</b><span>best closed</span></div>
+        </div>
+        <ul class="small">
+          <li>Locks at <b>+${r.daily_target_pct}%</b> (trades closed, profit kept) or <b>-${r.max_daily_loss_pct}%</b>.</li>
+          <li>${giveAt ? `Give-back lock armed: locks if you fall to <b>${giveAt}</b>.` : `Give-back lock arms once you're up <b>+${r.giveback_arm_pct}%</b>, then locks if you give back ${Math.round(r.giveback_share * 100)}% of it.`}</li>
+          <li>After ${r.max_trades_per_day} trades: <b>Enough!</b> Locked once they're closed. A trade over the limit is closed at once.</li>
+          <li>No unlock until ${fmtDayTime(new Date(g.unlocks_at * 1000))}.</li>
+        </ul>
+        ${next ? `<p class="small warn">From tomorrow: target +${next.daily_target_pct}%, max loss -${next.max_daily_loss_pct}%, max ${next.max_trades_per_day} trades.</p>` : ''}
+      </section>`;
+  }
+
+  function lockedView(g) {
+    return `
+      <section class="card status locked enough">
+        <h1>${esc(g.headline || 'Enough!')}</h1>
+        <p>${esc(g.lock_reason)}</p>
+        <p>Trading is locked until <b>${fmtDayTime(new Date(g.unlocks_at * 1000))}</b>. There is no override.</p>
+        <p class="small">Close the charts. Go outside. Tomorrow is a new day, and the account is still here because you stopped.</p>
+      </section>
+      ${liveCard(g)}`;
+  }
 
   function sessionTable(now) {
     const rows = settings.sessions.filter((s) => s.enabled).map((s) => {
@@ -331,7 +370,6 @@
   };
 
   views.settings = function () {
-    const frozen = !!today().settingsSnapshot;
     const num = (k, label, step = '0.1') => `<label class="field"><span>${label}</span><input type="number" step="${step}" min="0" name="${k}" value="${settings[k]}"></label>`;
     const tzs = ['Europe/London', 'America/New_York', 'Asia/Tokyo', 'Australia/Sydney', 'Asia/Phnom_Penh', 'Asia/Singapore', 'Europe/Berlin', 'UTC'];
     const sess = settings.sessions.map((s, i) => `
@@ -352,20 +390,22 @@
     return `
       <form id="settings-form">
         <section class="card">
-          <h2>Market sessions</h2>
-          <p class="small">Times are in the market's own time zone (daylight saving handled for you). The Today tab shows them in your time.</p>
+          <h2>Recommended sessions</h2>
+          <p class="small">Advice only: you can trade at any hour. Times are in the market's own time zone (daylight saving handled for you). The Today tab shows them in your time.</p>
           ${sess}
           <button type="button" id="add-sess">+ Add session</button>
         </section>
         <section class="card">
           <h2>Daily limits</h2>
-          ${frozen ? '<p class="warn">You already started today, so limit changes apply from tomorrow. Sessions change now.</p>' : ''}
+          <p class="warn">Limit changes always apply from tomorrow (05:00). Today's locks can't be loosened.</p>
           <div class="grid2">
             ${num('maxDailyLossPct', 'Max daily loss (%)')}
             ${num('dailyTargetPct', 'Daily profit target (%)')}
             ${num('maxRiskPerTradePct', 'Max risk per trade (%)', '0.05')}
             ${num('minRR', 'Minimum R:R (1:x)')}
             ${num('maxTradesPerDay', 'Max trades per day', '1')}
+            ${num('givebackArmPct', 'Give-back lock arms at (+%)')}
+            ${num('givebackShare', 'Lock after giving back (share, 0.5 = half)', '0.05')}
             ${num('maxConsecutiveLosses', 'Stop after N losses in a row', '1')}
           </div>
         </section>
@@ -384,7 +424,7 @@
 
   function readSettingsForm(form) {
     const next = { ...settings };
-    for (const k of ['maxDailyLossPct', 'dailyTargetPct', 'maxRiskPerTradePct', 'minRR', 'maxTradesPerDay', 'maxConsecutiveLosses', 'minConfidence', 'minCalm', 'checkinValidHours', 'checkinCooldownMin']) {
+    for (const k of ['maxDailyLossPct', 'dailyTargetPct', 'givebackArmPct', 'givebackShare', 'maxRiskPerTradePct', 'minRR', 'maxTradesPerDay', 'maxConsecutiveLosses', 'minConfidence', 'minCalm', 'checkinValidHours', 'checkinCooldownMin']) {
       const v = Number(form.elements[k].value);
       if (Number.isFinite(v)) next[k] = v;
     }
@@ -460,7 +500,8 @@
       }
       settings = next;
       saveSettings(settings);
-      alertBox(today().settingsSnapshot ? 'Saved. New limits apply from tomorrow; sessions apply now.' : 'Saved.');
+      saveRulesToGuard(settings);
+      alertBox('Saved. New limits apply from tomorrow; sessions apply now.');
       sync();
     }
   });
@@ -537,6 +578,19 @@
   // anywhere else (e.g. GitHub Pages) we try the default local address.
   const API = location.port === '8765' ? '' : 'http://127.0.0.1:8765';
   let blockerOk = null;
+  let guardStatus = null;
+  async function saveRulesToGuard(st) {
+    const body = {
+      daily_target_pct: st.dailyTargetPct,
+      max_daily_loss_pct: st.maxDailyLossPct,
+      max_trades_per_day: st.maxTradesPerDay,
+      giveback_arm_pct: st.givebackArmPct,
+      giveback_share: st.givebackShare,
+    };
+    try {
+      await fetch(`${API}/api/rules`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    } catch (_) { /* guard not running */ }
+  }
   async function sync() {
     const { pass, lock, market } = status();
     const body = {
@@ -546,14 +600,19 @@
       reasons: [...lock.reasons, ...lock.needs],
       market: market.open ? market.sessions : [],
     };
+    const wasLocked = guardStatus && guardStatus.locked;
     try {
       const res = await fetch(`${API}/api/pass`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       blockerOk = res.ok;
+      guardStatus = res.ok ? await res.json() : null;
     } catch (_) {
       blockerOk = false;
+      guardStatus = null;
     }
+    if (guardStatus && !!guardStatus.locked !== !!wasLocked && currentTab() === 'today') render();
+    const allowed = guardStatus ? guardStatus.allowed_now : pass.allowed;
     $('#blocker-status').innerHTML = blockerOk
-      ? `🖥️ Desktop blocker connected · trading apps <b>${pass.allowed ? 'unlocked' : 'blocked'}</b>`
+      ? `🖥️ Desktop guard connected · trading apps <b>${allowed ? 'unlocked' : 'blocked'}</b>`
       : '🖥️ Desktop blocker not running (see README). This app can\'t close other apps on its own.';
   }
 
