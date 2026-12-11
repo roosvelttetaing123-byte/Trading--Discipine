@@ -93,7 +93,7 @@ test('daily lock: max loss, target, trade count, losing streak', () => {
   assert.equal(target.dayLocked, true); // +3 %
   const streak = TD.lockState(day([{ status: 'closed', pnl: -5 }, { status: 'closed', pnl: -5 }]), S, now, openMarket);
   assert.equal(streak.dayLocked, true);
-  const count = TD.lockState(day([1, 2, 3].map(() => ({ status: 'closed', pnl: 1 }))), S, now, openMarket);
+  const count = TD.lockState(day([1, 2].map(() => ({ status: 'closed', pnl: 1 }))), S, now, openMarket);
   assert.equal(count.dayLocked, true);
 });
 
@@ -107,13 +107,15 @@ test('needs a check-in and a balance; failed check-in cools down', () => {
   assert.deepEqual(expired.needs, ['checkin']);
 });
 
-test('pass: closed market locks; open trade keeps platform usable', () => {
+test('pass: outside sessions is allowed with advice; open trade keeps platform usable', () => {
   const closed = TD.marketStatus(S.sessions, new Date('2026-12-07T12:30:00Z'));
-  const t = new Date('2026-12-07T12:30:00Z');
-  assert.equal(TD.computePass(TD.lockState(day([]), S, t, closed), closed, t).allowed, false);
+  const t = new Date('2026-12-07T10:30:00Z');
+  const off = TD.lockState(day([]), S, t, closed);
+  assert.equal(TD.computePass(off, closed, t).allowed, true);
+  assert.match(off.advice, /recommended sessions/);
   const withOpen = TD.lockState(day([{ status: 'open' }]), S, t, closed);
   assert.equal(TD.computePass(withOpen, closed, t).mode, 'manage');
   const ok = TD.computePass(TD.lockState(day([]), S, now, openMarket), openMarket, now);
   assert.equal(ok.allowed, true);
-  assert.equal(ok.until, Date.parse('2026-12-07T11:30:00Z')); // check-in at 08:30 + 3h, before London close
+  assert.equal(ok.until, Date.parse('2026-12-07T11:30:00Z')); // check-in at 08:30 + 3h
 });

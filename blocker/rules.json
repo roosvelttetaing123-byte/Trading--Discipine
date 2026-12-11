@@ -1,0 +1,8 @@
+{
+  "daily_target_pct": 3.0,
+  "max_daily_loss_pct": 2.0,
+  "giveback_arm_pct": 1.0,
+  "giveback_share": 0.5,
+  "max_trades_per_day": 2,
+  "day_starts_at": "05:00"
+}
