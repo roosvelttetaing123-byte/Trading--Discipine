@@ -73,7 +73,7 @@ class Stats(unittest.TestCase):
         s = store_with(trade(1, MON, 200), trade(2, MON + 1, -100), trade(3, MON + 2, -100), trade(4, MON + 3, 300))
         journal.tag(s, {"id": "1:1", "setup": "A"})
         journal.tag(s, {"id": "1:2", "setup": "A"})
-        journal.tag(s, {"id": "1:3", "setup": "B", "mistakes": ["Revenge or FOMO trade"]})
+        journal.tag(s, {"id": "1:3", "setup": "B", "mistakes": ["Revenge trade or chasing price"]})
         journal.tag(s, {"id": "1:4", "setup": "B"})
         st = journal.public(s)["stats"]
         by = {g["name"]: g for g in st["by_setup"]}
@@ -81,7 +81,7 @@ class Stats(unittest.TestCase):
         self.assertEqual(by["A"]["win_rate"], 50.0)
         self.assertEqual(by["B"]["profit_factor"], 3.0)
         mis = {g["name"]: g for g in st["by_mistake"]}
-        self.assertEqual(mis["Revenge or FOMO trade"]["avg_r"], -1.0)
+        self.assertEqual(mis["Revenge trade or chasing price"]["avg_r"], -1.0)
         self.assertEqual(mis["No mistakes"]["trades"], 3)
         self.assertEqual(st["overall"]["avg_r"], 0.75)
         self.assertFalse(st["overall"]["trust"])

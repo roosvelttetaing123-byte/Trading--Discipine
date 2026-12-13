@@ -177,7 +177,7 @@
           <div><b>${g.trades}/${r.max_trades_per_day}</b><span>trades</span></div>
           <div><b>${fmtPct(g.peak_pct)}</b><span>best closed</span></div>
         </div>
-        ${g.focus ? `<p class="verdict">🎯 This week's focus: <b>${esc(g.focus)}</b></p>` : ''}
+        ${g.focus ? `<p class="verdict">🎯 Your goal this week: <b>${esc(g.focus)}</b></p>` : ''}
         ${(g.risk_closes || []).length ? `<ul class="small warn">${g.risk_closes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
         <ul class="small">
           <li>Every trade needs a stop loss within <b>${r.stop_grace_seconds ?? 20}s</b> and may risk at most <b>${r.max_risk_pct ?? 1}%</b>. Otherwise it's closed.</li>
@@ -192,8 +192,8 @@
 
   function journalBlockView(g) {
     const msg = g.untagged
-      ? `<h1>JOURNAL FIRST</h1><p>Tag the setup of your last ${g.untagged === 1 ? 'trade' : `${g.untagged} trades`}. It takes 30 seconds, and it's how you find out which setups actually pay.</p><p><a class="btn" href="#journal">Open the trade log</a></p>`
-      : `<h1>NEW WEEK: REVIEW FIRST</h1><p>Look at last week's numbers and pick one thing to focus on. Then trading unlocks.</p><p><a class="btn" href="#review">Do the weekly review</a></p>`;
+      ? `<h1>SAVE YOUR TRADE NOTES FIRST</h1><p>Your last ${g.untagged === 1 ? 'trade needs' : `${g.untagged} trades need`} notes. Choose the trade type and click Save. It takes 30 seconds. Then MT5 opens again.</p><p>This shows you which trade types really make money.</p><p><a class="btn" href="#journal">Open my trades</a></p>`
+      : `<h1>NEW WEEK: LOOK BACK FIRST</h1><p>Answer 3 short questions about last week. Then MT5 opens again.</p><p><a class="btn" href="#review">Open the weekly review</a></p>`;
     return `<section class="card status locked">${msg}</section>${liveCard(g)}`;
   }
 
@@ -383,8 +383,8 @@
 
     return `
       ${window.TDJ.logHTML()}
-      <section class="card"><h2>Pre-trade checklist log <span class="small muted">this device</span></h2>${rows || '<p>No checklist trades today.</p>'}</section>
-      <section class="card"><h2>Checklist history</h2>
+      <section class="card"><h2>Checklist trades <span class="small muted">typed by hand on this device</span></h2>${rows || '<p>None today.</p>'}</section>
+      <section class="card"><h2>Checklist trades, past days</h2>
         ${history ? `<table class="tbl"><tr><th>Date</th><th>Trades</th><th>W/L</th><th>P&amp;L</th></tr>${history}</table>` : '<p>No previous days yet.</p>'}
         <p><button id="export">Export all data (JSON)</button></p>
       </section>`;

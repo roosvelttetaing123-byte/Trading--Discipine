@@ -214,7 +214,7 @@ class Enforce(unittest.TestCase):
             self.g.apply_feed(feed(10150, deals=[deal(7, "in", T0 + 10), deal(7, "out", T0 + 600, 150)]), T0 + 700)
             self.g.apply_history(hist)
             why, killed = self.run_tick({"terminal64.exe"}, T0 + 700)
-        self.assertIn("Journal first", why)
+        self.assertIn("Save notes", why)
         self.assertEqual(killed, ["terminal64.exe"])
         self.g.journal_tag({"id": "1:7", "setup": "Break and retest"})
         with mock.patch.object(guard.time, "time", return_value=T0 + 710):

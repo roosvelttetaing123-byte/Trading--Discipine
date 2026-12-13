@@ -553,10 +553,10 @@ class Enforcer:
             close_mt5 = True
         elif snap["untagged"] and not (helper_fresh and g.open_positions > 0):
             n = snap["untagged"]
-            why = f"Journal first: tag the setup of your last {'trade' if n == 1 else f'{n} trades'} (Journal tab). Then trade."
+            why = f"Save notes for your last {'trade' if n == 1 else f'{n} trades'} first (Journal page). Then MT5 opens again."
             close_mt5 = True
         elif snap["review_due"] and not (helper_fresh and g.open_positions > 0):
-            why = "New week. Do your weekly review first (Review tab). Then trade."
+            why = "New week. Answer the weekly review first (Review page). Then MT5 opens again."
             close_mt5 = True
         elif not snap["checkin_ok"] and not (helper_fresh and g.open_positions > 0):
             # open positions stay manageable; new trading needs a check-in

@@ -25,11 +25,11 @@ DEFAULT_MISTAKES = [
     "Entered before candle close",
     "Moved my stop loss",
     "Closed too early",
-    "Revenge or FOMO trade",
+    "Revenge trade or chasing price",
     "Not in my plan",
     "Risked too much",
 ]
-NO_SETUP = "(not tagged)"
+NO_SETUP = "(no notes yet)"
 CLEAN = "No mistakes"
 MIN_TRUST = 20          # fewer trades than this: numbers are mostly noise
 MAX_TRADES = 2000
@@ -55,6 +55,9 @@ def empty_store(now=None):
     }
 
 
+RENAMED = {"Revenge or FOMO trade": "Revenge trade or chasing price"}
+
+
 def fix_store(store, now=None):
     base = empty_store(now)
     if not isinstance(store, dict):
@@ -62,6 +65,10 @@ def fix_store(store, now=None):
     for k, v in base.items():
         if not isinstance(store.get(k), type(v)):
             store[k] = v
+    # plainer names for old default mistakes, in the list and on saved trades
+    store["mistakes"] = [RENAMED.get(m, m) for m in store["mistakes"]]
+    for t in store["trades"].values():
+        t["mistakes"] = [RENAMED.get(m, m) for m in t.get("mistakes") or []]
     return store
 
 
@@ -176,7 +183,7 @@ def tag(store, body):
         return None
     setup = str(body.get("setup") or "").strip()[:60]
     if not setup:
-        raise ValueError("Pick the setup this trade was.")
+        raise ValueError("Choose the trade type.")
     t["setup"] = setup
     if setup not in store["setups"]:
         store["setups"].append(setup)
@@ -333,11 +340,11 @@ def save_review(store, today_key, body, day_starts_at="05:00"):
     week = review_week(today_key)
     views = week_views(store, week, day_starts_at)
     if any(v["must_tag"] for v in views):
-        raise ValueError("Tag every trade from this week first (Journal tab).")
+        raise ValueError("First save notes for every trade this week (Journal page).")
     answers = {k: str(body.get(k) or "").strip()[:1000] for k in ("worked", "mistake", "focus")}
-    for k, label in (("worked", "What worked"), ("mistake", "Your most costly mistake"), ("focus", "Your one focus for next week")):
+    for k, n in (("worked", 1), ("mistake", 2), ("focus", 3)):
         if len(answers[k]) < 10:
-            raise ValueError(f"{label}: write at least a full sentence.")
+            raise ValueError(f"Question {n}: please write at least one sentence.")
     st = group_stats(views)
     store["reviews"][week] = dict(answers, saved=int(time.time()), trades=st["trades"],
                                   pnl=st["pnl"], avg_r=st["avg_r"])
