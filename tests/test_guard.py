@@ -149,6 +149,8 @@ class Enforce(unittest.TestCase):
             mock.patch.object(guard, "DAY_PATH", d / "day.json"),
             mock.patch.object(guard, "PASS_PATH", d / "pass.json"),
             mock.patch.object(guard, "RULES_PATH", d / "rules.json"),
+            mock.patch.object(guard, "JOURNAL_PATH", d / "journal.json"),
+            mock.patch.object(guard, "SHOTS_DIR", d / "shots"),
             mock.patch.object(guard, "OS", "windows"),
             mock.patch.object(guard.webbrowser, "open"),
         ]
@@ -156,7 +158,10 @@ class Enforce(unittest.TestCase):
             p.start()
         self.cfg = guard.load_config()
         self.cfg["mt5_common_files"] = str(d / "mt5")
-        self.g = guard.Guard(self.cfg)
+        with mock.patch.object(guard.time, "time", return_value=T0 - 3600):
+            self.g = guard.Guard(self.cfg)
+        self.g.day = None
+        self.g.roll(T0)  # the tests' trading day, not the real one
         self.e = guard.Enforcer(self.g, self.cfg, dry_run=True)
 
     def tearDown(self):
@@ -199,6 +204,43 @@ class Enforce(unittest.TestCase):
         self.g.roll(T0 + 10)
         self.assertTrue(self.g.snapshot()["locked"])
         self.assertEqual(self.g.snapshot()["tomorrow_rules"]["daily_target_pct"], 20)
+
+
+    def test_untagged_trade_blocks_next_trade(self):
+        self.g.set_pass({"allowed": True, "until": (T0 + 3600) * 1000})
+        hist = {"login": "1", "deals": [
+            hdeal(7, "in", T0 + 10, risk=100), hdeal(7, "out", T0 + 600, profit=150)]}
+        with mock.patch.object(guard.time, "time", return_value=T0 + 700):
+            self.g.apply_feed(feed(10150, deals=[deal(7, "in", T0 + 10), deal(7, "out", T0 + 600, 150)]), T0 + 700)
+            self.g.apply_history(hist)
+            why, killed = self.run_tick({"terminal64.exe"}, T0 + 700)
+        self.assertIn("Journal first", why)
+        self.assertEqual(killed, ["terminal64.exe"])
+        self.g.journal_tag({"id": "1:7", "setup": "Break and retest"})
+        with mock.patch.object(guard.time, "time", return_value=T0 + 710):
+            self.g.apply_feed(feed(10150, deals=[deal(7, "in", T0 + 10), deal(7, "out", T0 + 600, 150)]), T0 + 710)
+            why, killed = self.run_tick({"terminal64.exe"}, T0 + 710)
+        self.assertIsNone(why)
+        r = self.g.journal_public()["trades"][0]
+        self.assertEqual(r["r"], 1.5)
+
+    def test_rule_breaker_goes_to_helper_close_list(self):
+        info = [{"id": "9", "symbol": "EURUSD", "sl": 0, "risk": 0}]
+        self.g.apply_feed(dict(feed(10000, positions=[9], deals=[deal(9, "in")]), pos_info=info), T0)
+        self.assertEqual(self.g.helper_command()["close"], [])
+        self.g.apply_feed(dict(feed(10000, positions=[9], deals=[deal(9, "in")]), pos_info=info), T0 + 21)
+        cmd = self.g.helper_command()
+        self.assertEqual(cmd["close"], ["9"])
+        self.assertNotIn("9", cmd["keep"])
+        self.assertIn("no stop loss", self.g.snapshot()["risk_closes"][0])
+
+
+def hdeal(pos, entry, t, profit=0.0, risk=0.0, side="buy", vol=0.5, price=1.1, sl=1.09):
+    d = {"pos": str(pos), "entry": entry, "t": t, "profit": profit, "symbol": "EURUSD",
+         "side": side if entry == "in" else ("sell" if side == "buy" else "buy"), "vol": vol, "price": price, "sl": sl}
+    if entry == "in":
+        d["risk"] = risk
+    return d
 
 
 if __name__ == "__main__":

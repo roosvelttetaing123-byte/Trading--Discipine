@@ -13,6 +13,10 @@ Locks:
   * trades    max_trades_per_day trades taken and all of them closed
 Trade max_trades_per_day + 1 is closed by the MT5 helper the moment it opens.
 
+Every trade also needs a stop loss and may risk at most max_risk_pct of the
+day's starting balance. You get stop_grace_seconds after opening to set the
+stop (for market orders); after that the helper closes the trade.
+
 Rules are frozen into the day when it starts. Edits wait for the next day.
 """
 import copy
@@ -24,6 +28,8 @@ DEFAULT_RULES = {
     "giveback_arm_pct": 1.0,
     "giveback_share": 0.5,
     "max_trades_per_day": 2,
+    "max_risk_pct": 1.0,
+    "stop_grace_seconds": 20,
     "day_starts_at": "05:00",
 }
 
@@ -33,7 +39,11 @@ LIMITS = {  # sane bounds so a typo can't switch a rule off
     "giveback_arm_pct": (0.1, 20.0),
     "giveback_share": (0.1, 0.9),
     "max_trades_per_day": (1, 10),
+    "max_risk_pct": (0.1, 5.0),
+    "stop_grace_seconds": (5, 120),
 }
+INT_RULES = ("max_trades_per_day", "stop_grace_seconds")
+RISK_TOLERANCE = 1.05  # spread and rounding: 1% may show as 1.04%
 
 HEADLINE = {
     "target": "Target hit. Enough!",
@@ -62,7 +72,7 @@ def clean_rules(raw):
             continue
         lo, hi = LIMITS[k]
         num = min(max(num, lo), hi)
-        rules[k] = int(num) if k == "max_trades_per_day" else num
+        rules[k] = int(num) if k in INT_RULES else num
     return rules
 
 
@@ -89,6 +99,8 @@ def new_day(day_key, rules, day_start_ts, next_start_ts):
         "trades": [],
         "pnl_pct": 0.0,
         "peak_pct": 0.0,
+        "pos_seen": {},
+        "risk_closes": [],
     }
 
 
@@ -163,7 +175,39 @@ def evaluate(state, feed, now_ts):
         _lock(state, "trades", f"{n} trades today. Your max is {r['max_trades_per_day']}. Done until tomorrow.", now_ts)
 
     keep = [] if state["locked"] else [k.split(":", 1)[1] for k in open_now if k in allowed]
-    return {"keep": keep}
+    close = risk_check(state, login, start, feed.get("pos_info"), now_ts)
+    return {"keep": [k for k in keep if k not in close], "close": close}
+
+
+def risk_check(state, login, start_balance, pos_info, now_ts):
+    """Positions to close: no stop loss, or more than max_risk_pct at risk,
+    once the grace period after opening is over."""
+    r = state["rules"]
+    max_risk_pct = r.get("max_risk_pct", DEFAULT_RULES["max_risk_pct"])
+    grace = r.get("stop_grace_seconds", DEFAULT_RULES["stop_grace_seconds"])
+    seen = state.setdefault("pos_seen", {})
+    log = state.setdefault("risk_closes", [])
+    max_money = start_balance * max_risk_pct / 100 * RISK_TOLERANCE
+    close = []
+    for p in pos_info or []:
+        pid = str(p.get("id"))
+        key = f"{login}:{pid}"
+        first = seen.setdefault(key, now_ts)
+        if now_ts - first < grace:
+            continue
+        sl = float(p.get("sl") or 0)
+        risk = float(p.get("risk") or 0)
+        why = None
+        if sl <= 0:
+            why = f"{p.get('symbol', '')} closed: no stop loss after {grace}s."
+        elif start_balance > 0 and risk > max_money:
+            why = (f"{p.get('symbol', '')} closed: risking {risk / start_balance * 100:.2f}% "
+                   f"at the stop. Your max is {max_risk_pct:g}% per trade.")
+        if why:
+            close.append(pid)
+            if not any(e["id"] == key for e in log):
+                log.append({"id": key, "at": now_ts, "why": why})
+    return close
 
 
 def public(state, rules_on_disk=None):
@@ -179,6 +223,7 @@ def public(state, rules_on_disk=None):
         "peak_pct": round(state["peak_pct"], 2),
         "trades": len(state["trades"]),
         "rules": state["rules"],
+        "risk_closes": [e["why"] for e in state.get("risk_closes", [])][-5:],
     }
     if rules_on_disk is not None:
         nxt = clean_rules(rules_on_disk)

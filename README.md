@@ -94,6 +94,21 @@ Then set up Focus mode / Screen Time as in the table above so the phone apps are
 
 ---
 
+## Trade log, stats and weekly review
+
+Discipline keeps the account alive. The trade log shows you **where your edge is**.
+
+* **Every closed MT5 trade is logged automatically** (the helper sends the last 90 days). You don't type prices or results.
+* **Tag each trade:** pick the setup, tick any mistakes, add a note and a screenshot (choose a file, or paste with Ctrl+V) or a TradingView link.
+* **Journal first:** after a trade closes, MT5 stays closed until you tag it. Trades from before you installed this don't count, so old history never blocks you.
+* **Results in R:** the result divided by the money you risked at your stop. If you set your stop right after a market order, the guard catches it within seconds. A trade that never had a stop has no R; you can type the risk by hand.
+* **Your edge:** win rate, average R per trade (expectancy), profit factor and money, split by setup, mistake, pair and session. Fewer than 20 trades in a group is marked *(few)*: a hint, not proof.
+* **Weekly review:** from Saturday you can review the week that is ending. On Monday (the first trading day of the week), MT5 stays closed until last week is reviewed: what worked, your most costly mistake, and one focus for the new week, which then shows on Today all week. No trades last week means nothing to review.
+
+## Stop loss and max risk (hard rule)
+
+Every trade needs a stop loss within **20 seconds** of opening (time to set it after a market order), and may risk at most **1 %** of the day's starting balance at the stop (5 % tolerance for spread and rounding). Otherwise the MT5 helper closes it. The max risk follows **Max risk per trade** in Settings (from the next day). A stop moved to break-even or into profit is fine.
+
 ## Default rules (change in Settings, applies next day)
 
 | Rule | Default |
@@ -104,7 +119,7 @@ Then set up Focus mode / Screen Time as in the table above so the phone apps are
 | Max daily loss (hard lock) | 2 % |
 | Max trades per day (hard lock) | 2 |
 | New day starts | 05:00 your time |
-| Max risk per trade | 1 % |
+| Max risk per trade (hard rule, enforced in MT5) | 1 %, stop loss required within 20 s |
 | Minimum R:R | 1:2 |
 | Stop after losses in a row | 2 |
 | Check-in: min confidence / calm | 6 / 10 each |
@@ -119,7 +134,7 @@ Session times are stored in the market's own time zone, so London and New York d
 
 ## Your data
 
-The day's locks and MT5 numbers are kept by the guard in `blocker/data/` on your PC. The journal and check-ins are stored in your browser (localStorage) on that device. Nothing is sent anywhere except to the blocker on your own computer. Use **Journal → Export** to back it up.
+The day's locks, MT5 numbers, trade log, reviews and screenshots are kept by the guard in `blocker/data/` on your PC (back up that folder). The journal and check-ins are stored in your browser (localStorage) on that device. Nothing is sent anywhere except to the blocker on your own computer. Use **Journal → Export** to back it up.
 
 ## Honest limits
 
@@ -131,7 +146,9 @@ Once a day is locked there is nothing in the app that unlocks it. Someone determ
 web/        the app (plain HTML/CSS/JS, no build step)
   logic.js  all rules: sessions, check-in, setup checklist, daily limits
   app.js    UI
-blocker/    guard.py (Python stdlib only), daylock.py (the daily locks),
+  journal-ui.js  trade log, stats and weekly review screens
+blocker/    guard.py (Python stdlib only), daylock.py (the daily locks and risk rule),
+            journal.py (trade log, stats, weekly review),
             rules.json, config.json, start/autostart scripts
 mt5/        TradingDiscipline.mq5 (reports to the guard, closes trades on lock)
 tests/      logic.test.js (node --test), test_guard.py (python3 -m unittest)

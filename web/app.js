@@ -95,6 +95,7 @@
 
     const g = guardStatus;
     if (g && g.locked) return lockedView(g);
+    if (g && (g.untagged || g.review_due)) return journalBlockView(g);
 
     let cls = 'locked';
     let title = 'LOCKED';
@@ -176,7 +177,10 @@
           <div><b>${g.trades}/${r.max_trades_per_day}</b><span>trades</span></div>
           <div><b>${fmtPct(g.peak_pct)}</b><span>best closed</span></div>
         </div>
+        ${g.focus ? `<p class="verdict">🎯 This week's focus: <b>${esc(g.focus)}</b></p>` : ''}
+        ${(g.risk_closes || []).length ? `<ul class="small warn">${g.risk_closes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
         <ul class="small">
+          <li>Every trade needs a stop loss within <b>${r.stop_grace_seconds ?? 20}s</b> and may risk at most <b>${r.max_risk_pct ?? 1}%</b>. Otherwise it's closed.</li>
           <li>Locks at <b>+${r.daily_target_pct}%</b> (trades closed, profit kept) or <b>-${r.max_daily_loss_pct}%</b>.</li>
           <li>${giveAt ? `Give-back lock armed: locks if you fall to <b>${giveAt}</b>.` : `Give-back lock arms once you're up <b>+${r.giveback_arm_pct}%</b>, then locks if you give back ${Math.round(r.giveback_share * 100)}% of it.`}</li>
           <li>After ${r.max_trades_per_day} trades: <b>Enough!</b> Locked once they're closed. A trade over the limit is closed at once.</li>
@@ -184,6 +188,13 @@
         </ul>
         ${next ? `<p class="small warn">From tomorrow: target +${next.daily_target_pct}%, max loss -${next.max_daily_loss_pct}%, max ${next.max_trades_per_day} trades.</p>` : ''}
       </section>`;
+  }
+
+  function journalBlockView(g) {
+    const msg = g.untagged
+      ? `<h1>JOURNAL FIRST</h1><p>Tag the setup of your last ${g.untagged === 1 ? 'trade' : `${g.untagged} trades`}. It takes 30 seconds, and it's how you find out which setups actually pay.</p><p><a class="btn" href="#journal">Open the trade log</a></p>`
+      : `<h1>NEW WEEK: REVIEW FIRST</h1><p>Look at last week's numbers and pick one thing to focus on. Then trading unlocks.</p><p><a class="btn" href="#review">Do the weekly review</a></p>`;
+    return `<section class="card status locked">${msg}</section>${liveCard(g)}`;
   }
 
   function lockedView(g) {
@@ -371,12 +382,15 @@
     }).join('');
 
     return `
-      <section class="card"><h2>Today's trades</h2>${rows || '<p>No trades yet.</p>'}</section>
-      <section class="card"><h2>History</h2>
+      ${window.TDJ.logHTML()}
+      <section class="card"><h2>Pre-trade checklist log <span class="small muted">this device</span></h2>${rows || '<p>No checklist trades today.</p>'}</section>
+      <section class="card"><h2>Checklist history</h2>
         ${history ? `<table class="tbl"><tr><th>Date</th><th>Trades</th><th>W/L</th><th>P&amp;L</th></tr>${history}</table>` : '<p>No previous days yet.</p>'}
         <p><button id="export">Export all data (JSON)</button></p>
       </section>`;
   };
+
+  views.review = function () { return window.TDJ.reviewHTML(); };
 
   views.settings = function () {
     const num = (k, label, step = '0.1') => `<label class="field"><span>${label}</span><input type="number" step="${step}" min="0" name="${k}" value="${settings[k]}"></label>`;
@@ -573,7 +587,18 @@
     if (tab === 'trade') updateVerdict($('#trade-form'));
     sync();
   }
-  window.addEventListener('hashchange', render);
+  window.addEventListener('hashchange', () => {
+    render();
+    if (['journal', 'review'].includes(currentTab())) window.TDJ.load();
+  });
+  window.TDJ.init({
+    api: location.port === '8765' ? '' : 'http://127.0.0.1:8765',
+    toast: (m) => alertBox(m),
+    onChange: () => {
+      const tab = currentTab();
+      if (['journal', 'review'].includes(tab)) $('#view').innerHTML = views[tab]();
+    },
+  });
 
   function tick() {
     const now = new Date();
@@ -595,6 +620,7 @@
       max_trades_per_day: st.maxTradesPerDay,
       giveback_arm_pct: st.givebackArmPct,
       giveback_share: st.givebackShare,
+      max_risk_pct: st.maxRiskPerTradePct,
     };
     try {
       await fetch(`${API}/api/rules`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -632,6 +658,7 @@
   }
 
   render();
+  if (['journal', 'review'].includes(currentTab())) window.TDJ.load();
   tick();
   sync();
   setInterval(tick, 1000 * 15);
