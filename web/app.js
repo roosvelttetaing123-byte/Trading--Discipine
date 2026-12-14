@@ -98,42 +98,49 @@
     if (g && (g.untagged || g.review_due)) return journalBlockView(g);
 
     let cls = 'locked';
-    let title = 'LOCKED';
-    if (pass.mode === 'manage') { cls = 'manage'; title = 'MANAGE OPEN TRADE ONLY'; }
-    else if (lock.canTrade) { cls = 'ok'; title = 'READY TO TRADE'; }
-    else if (lock.dayLocked) title = 'DONE FOR TODAY';
+    let label = 'Locked';
+    let title = 'Locked';
+    if (pass.mode === 'manage') { cls = 'manage'; label = 'Open trade'; title = 'Manage your open trade only'; }
+    else if (lock.canTrade) { cls = 'ok'; label = 'Unlocked'; title = 'Ready to trade'; }
+    else if (lock.dayLocked) title = 'Done for today';
     else if (!lock.reasons.length && lock.needs.length) {
-      title = lock.needs.includes('checkin') ? 'LOCKED: CHECK IN FIRST' : 'LOCKED: ONE STEP LEFT';
+      title = lock.needs.includes('checkin') ? 'Do your check-in first' : 'One step left';
     }
 
     const steps = [];
-    if (lock.needs.includes('balance')) steps.push('<li>Enter today\'s starting balance below (or start the desktop guard: it reads MT5).</li>');
-    if (lock.needs.includes('checkin') && !lock.dayLocked) steps.push('<li><a href="#checkin">Do your emotional check-in</a>.</li>');
-    if (lock.canTrade) steps.push('<li>Every trade goes through the <a href="#trade">pre-trade checklist</a> first.</li>');
+    if (lock.needs.includes('balance')) steps.push('<li>Type today\'s starting balance below (or start the desktop guard: it reads MT5).</li>');
+    if (lock.needs.includes('checkin') && !lock.dayLocked) steps.push('<li>Answer a few short questions about how you feel. Then MT5 opens.</li>');
+    if (lock.canTrade) steps.push('<li>Before each trade, go through the <a href="#trade">trade checklist</a>.</li>');
+    const action = lock.needs.includes('checkin') && !lock.dayLocked ? '<p><a class="btn" href="#checkin">Start check-in</a></p>' : '';
 
     const marketLine = market.open
-      ? `Recommended: <b>${esc(market.sessions.join(' + '))}</b> session open until <b>${fmtTime(market.until)}</b> (${fmtDur(market.until - now)} left)`
+      ? `<b>${esc(market.sessions.join(' + '))}</b> is open now, until <b>${fmtTime(market.until)}</b> (${fmtDur(market.until - now)} left).`
       : market.next
-        ? `Outside your recommended sessions. <b>${esc(market.nextName)}</b> opens <b>${fmtDayTime(market.next)}</b> (in ${fmtDur(market.next - now)}). Trading is still allowed, just be extra picky.`
-        : 'No recommended sessions set. Add some in Settings.';
-
-    // P&L bar from -maxLoss to +target
-    const lo = -r.maxDailyLossPct;
-    const hi = r.dailyTargetPct;
-    const clamp = Math.min(hi, Math.max(lo, s.pnlPct));
-    const pos = ((clamp - lo) / (hi - lo)) * 100;
-    const zero = ((0 - lo) / (hi - lo)) * 100;
+        ? `No main market open now. <b>${esc(market.nextName)}</b> opens <b>${fmtDayTime(market.next)}</b> (in ${fmtDur(market.next - now)}). You can still trade, but be extra careful.`
+        : 'No market times set. Add some in Settings.';
 
     return `
       <section class="card status ${cls}">
+        <div class="label">${label}</div>
         <h1>${title}</h1>
         ${lock.reasons.length ? `<ul class="reasons">${lock.reasons.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
         ${steps.length ? `<ul class="steps">${steps.join('')}</ul>` : ''}
-        ${pass.allowed ? `<p class="small">Trading apps unlocked until ${fmtTime(new Date(pass.until))}.</p>` : ''}
+        ${action}
+        ${pass.allowed ? `<p class="small">MT5 is open until ${fmtTime(new Date(pass.until))}.</p>` : ''}
       </section>
-      <p class="card small tip">💡 ${marketLine}</p>
-      ${g ? liveCard(g) : ''}
+      ${g ? liveCard(g) : accountCard(d, r, s)}
+      <section class="card">
+        <h2>Market times</h2>
+        <p class="small">${marketLine}</p>
+        <details class="more" data-k="sessions"><summary>Show all times (${esc(localTz)})</summary>${sessionTable(now)}</details>
+      </section>`;
+  };
 
+  // Typed-by-hand day, used only when the desktop guard is not running.
+  function accountCard(d, r, s) {
+    const lo = -r.maxDailyLossPct;
+    const hi = r.dailyTargetPct;
+    return `
       <section class="card">
         <h2>Today's account</h2>
         ${Number(d.startBalance) > 0
@@ -142,26 +149,30 @@
                <input type="number" step="0.01" min="0" name="bal" placeholder="Starting balance" required value="${d.suggestedBalance ? d.suggestedBalance.toFixed(2) : ''}">
                <button>Save</button>
              </form>`}
-        <div class="pnl">
-          <div class="pnl-bar">
-            <div class="pnl-zero" style="left:${zero}%"></div>
-            <div class="pnl-marker ${s.pnlPct < 0 ? 'neg' : 'pos'}" style="left:${pos}%"></div>
-          </div>
-          <div class="pnl-labels"><span>-${r.maxDailyLossPct}% stop</span><span><b>${s.pnlPct >= 0 ? '+' : ''}${s.pnlPct.toFixed(2)}%</b> (${money(s.pnl)})</span><span>+${r.dailyTargetPct}% target</span></div>
-        </div>
+        ${pnlBar(s.pnlPct, lo, hi, `${money(s.pnl)}`)}
         <div class="stats">
           <div><b>${s.taken}/${r.maxTradesPerDay}</b><span>trades</span></div>
           <div><b>${s.wins}</b><span>wins</span></div>
           <div><b>${s.losses}</b><span>losses</span></div>
           <div><b>${s.consecLosses}/${r.maxConsecutiveLosses}</b><span>losses in a row</span></div>
         </div>
-      </section>
-
-      <section class="card">
-        <h2>Sessions in your time (${esc(localTz)})</h2>
-        ${sessionTable(now)}
       </section>`;
-  };
+  }
+
+  // Bar from the max loss (left) to the profit target (right).
+  function pnlBar(pct, lo, hi, extra = '') {
+    const clamp = Math.min(hi, Math.max(lo, pct));
+    const pos = ((clamp - lo) / (hi - lo)) * 100;
+    const zero = ((0 - lo) / (hi - lo)) * 100;
+    return `
+      <div class="pnl">
+        <div class="pnl-bar">
+          <div class="pnl-zero" style="left:${zero}%"></div>
+          <div class="pnl-marker ${pct < 0 ? 'neg' : 'pos'}" style="left:${pos}%"></div>
+        </div>
+        <div class="pnl-labels"><span>${lo}% stop</span><span><b class="${pct < 0 ? 'neg' : 'pos'}">${pct >= 0 ? '+' : ''}${Number(pct).toFixed(2)}%</b>${extra ? ` (${extra})` : ''}</span><span>+${hi}% target</span></div>
+      </div>`;
+  }
 
   // ---------- live MT5 day (owned by the desktop guard) ----------
   function liveCard(g) {
@@ -171,43 +182,47 @@
     const giveAt = g.peak_pct >= r.giveback_arm_pct ? fmtPct(g.peak_pct * (1 - r.giveback_share)) : null;
     return `
       <section class="card">
-        <h2>Live from MT5 ${g.helper_connected ? '' : '<span class="warn">(helper not connected)</span>'}</h2>
+        <h2>Today in MT5 ${g.helper_connected ? '' : '<span class="small warn">MT5 helper not connected</span>'}</h2>
         <div class="stats">
-          <div><b>${fmtPct(g.pnl_pct)}</b><span>today (equity)</span></div>
+          <div><b class="${g.pnl_pct < 0 ? 'neg' : 'pos'}">${fmtPct(g.pnl_pct)}</b><span>today</span></div>
           <div><b>${g.trades}/${r.max_trades_per_day}</b><span>trades</span></div>
-          <div><b>${fmtPct(g.peak_pct)}</b><span>best closed</span></div>
+          <div><b>${fmtPct(g.peak_pct)}</b><span>best today</span></div>
         </div>
-        ${g.focus ? `<p class="verdict">🎯 Your goal this week: <b>${esc(g.focus)}</b></p>` : ''}
-        ${(g.risk_closes || []).length ? `<ul class="small warn">${g.risk_closes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-        <ul class="small">
-          <li>Every trade needs a stop loss within <b>${r.stop_grace_seconds ?? 20}s</b> and may risk at most <b>${r.max_risk_pct ?? 1}%</b>. Otherwise it's closed.</li>
-          <li>Locks at <b>+${r.daily_target_pct}%</b> (trades closed, profit kept) or <b>-${r.max_daily_loss_pct}%</b>.</li>
-          <li>${giveAt ? `Give-back lock armed: locks if you fall to <b>${giveAt}</b>.` : `Give-back lock arms once you're up <b>+${r.giveback_arm_pct}%</b>, then locks if you give back ${Math.round(r.giveback_share * 100)}% of it.`}</li>
-          <li>After ${r.max_trades_per_day} trades: <b>Enough!</b> Locked once they're closed. A trade over the limit is closed at once.</li>
-          <li>No unlock until ${fmtDayTime(new Date(g.unlocks_at * 1000))}.</li>
-        </ul>
+        ${pnlBar(g.pnl_pct, -r.max_daily_loss_pct, r.daily_target_pct)}
+        ${g.focus ? `<div class="verdict goal"><span>🎯</span><div><span class="small">Your goal this week</span><br><b>${esc(g.focus)}</b></div></div>` : ''}
+        ${(g.risk_closes || []).length ? `<div class="note">${g.risk_closes.map((x) => esc(x)).join('<br>')}</div>` : ''}
+        ${giveAt && !g.locked ? `<p class="small warn">If you fall back to <b>${giveAt}</b> today, the app locks.</p>` : ''}
         ${next ? `<p class="small warn">From tomorrow: target +${next.daily_target_pct}%, max loss -${next.max_daily_loss_pct}%, max ${next.max_trades_per_day} trades.</p>` : ''}
+        <details class="more" data-k="rules"><summary>Today's rules</summary>
+          <ul class="rules">
+            <li><span>Every trade needs a stop loss within <b>${r.stop_grace_seconds ?? 20} seconds</b>, and may risk at most <b>${r.max_risk_pct ?? 1}%</b>. If not, it is closed.</span></li>
+            <li><span>Locks at <b>+${r.daily_target_pct}%</b> (trades closed, profit kept) or at <b>-${r.max_daily_loss_pct}%</b>.</span></li>
+            <li><span>${giveAt ? `Give-back lock is on: locks if you fall to <b>${giveAt}</b>.` : `Once you are up <b>+${r.giveback_arm_pct}%</b>, it locks if you give back ${Math.round(r.giveback_share * 100)}% of it.`}</span></li>
+            <li><span>After <b>${r.max_trades_per_day} trades</b>: Enough! Locked once they are closed. A trade over the limit is closed at once.</span></li>
+            <li><span>No unlock before <b>${fmtDayTime(new Date(g.unlocks_at * 1000))}</b>.</span></li>
+          </ul>
+        </details>
       </section>`;
   }
 
   function journalBlockView(g) {
     const msg = g.untagged
-      ? `<h1>SAVE YOUR TRADE NOTES FIRST</h1><p>Your last ${g.untagged === 1 ? 'trade needs' : `${g.untagged} trades need`} notes. Choose the trade type and click Save. It takes 30 seconds. Then MT5 opens again.</p><p>This shows you which trade types really make money.</p><p><a class="btn" href="#journal">Open my trades</a></p>`
-      : `<h1>NEW WEEK: LOOK BACK FIRST</h1><p>Answer 3 short questions about last week. Then MT5 opens again.</p><p><a class="btn" href="#review">Open the weekly review</a></p>`;
+      ? `<div class="label">Locked</div><h1>Save your trade notes first</h1><p>Your last ${g.untagged === 1 ? 'trade needs' : `${g.untagged} trades need`} notes. Choose the trade type and click Save. It takes 30 seconds. Then MT5 opens again.</p><p class="small">This shows you which trade types really make money.</p><p><a class="btn" href="#journal">Open my trades</a></p>`
+      : `<div class="label">Locked</div><h1>New week: look back first</h1><p>Answer 3 short questions about last week. Then MT5 opens again.</p><p><a class="btn" href="#review">Open the weekly review</a></p>`;
     return `<section class="card status locked">${msg}</section>${liveCard(g)}`;
   }
 
   function lockedView(g) {
     return `
       <section class="card status locked enough">
+        <div class="label">Locked for today</div>
         <h1>${esc(g.headline || 'Enough!')}</h1>
         <p>${esc(g.lock_reason)}</p>
-        <p>Trading is locked until <b>${fmtDayTime(new Date(g.unlocks_at * 1000))}</b>. There is no override.</p>
+        <p>Trading is locked until <b>${fmtDayTime(new Date(g.unlocks_at * 1000))}</b>. There is no way to unlock it.</p>
         <p class="small">Close the charts. Go outside. Tomorrow is a new day, and the account is still here because you stopped.</p>
       </section>
       ${liveCard(g)}`;
   }
-
   function sessionTable(now) {
     const rows = settings.sessions.filter((s) => s.enabled).map((s) => {
       const st = TD.sessionStatus(s, now);
@@ -240,7 +255,7 @@
     return `
       <section class="card">
         <h2>How are you right now?</h2>
-        <p class="small">Be honest. Nobody sees this but you. Valid for ${r.checkinValidHours}h.</p>
+        <p class="small">Be honest. Nobody sees this but you. Good for ${r.checkinValidHours} hours.</p>
         ${last}
         <form id="checkin-form">
           <fieldset><legend>Sleep last night</legend>
@@ -248,10 +263,10 @@
             <label class="chip"><input type="radio" name="sleep" value="ok"> OK</label>
             <label class="chip"><input type="radio" name="sleep" value="poor"> Poor</label>
           </fieldset>
-          ${scale('confidence', 'Confidence in your plan', `Need ${r.minConfidence}+. If it feels like 10/10 "can't lose", tick Euphoric below.`)}
+          ${scale('confidence', 'Confidence in your plan', `Need ${r.minConfidence}+. If it feels like 10/10 "can't lose", tap Euphoric below.`)}
           ${scale('calm', 'Calm / emotional control', `Need ${r.minCalm}+.`)}
-          <fieldset><legend>What are you feeling? (tick all that apply)</legend>
-            ${TD.FEELINGS.map((f) => `<label class="chip ${f.good ? 'good' : ''}"><input type="checkbox" name="feelings" value="${f.id}"> ${esc(f.label)}</label>`).join('')}
+          <fieldset><legend>What are you feeling? (tap all that apply)</legend>
+            ${TD.FEELINGS.map((f) => `<label class="chip ${f.good ? 'good' : 'bad'}"><input type="checkbox" name="feelings" value="${f.id}"> ${esc(f.label)}</label>`).join('')}
           </fieldset>
           <label class="check"><input type="checkbox" name="acceptLoss"> I accept that any trade today can lose, and that's OK.</label>
           <label class="check"><input type="checkbox" name="followPlan"> I will only take setups from my plan and respect my limits.</label>
@@ -355,7 +370,7 @@
     const rr = v.rr ? `<p>R:R = <b>1:${v.rr.toFixed(2)}</b></p>` : '';
     $('#verdict').innerHTML = v.passed
       ? `${rr}<p class="okmsg">✅ Setup meets your rules.</p>`
-      : `${rr}<ul class="reasons">${v.problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>`;
+      : `${rr}<p class="todo">Still to do (${v.problems.length})</p><ul class="reasons">${v.problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>`;
     const { lock } = status();
     $('#take-btn').disabled = !(v.passed && lock.canTrade);
     return v;
@@ -381,12 +396,13 @@
       return `<tr><td>${k}</td><td>${s.closed}</td><td>${s.wins}W / ${s.losses}L</td><td class="${s.pnl < 0 ? 'neg' : 'pos'}">${money(s.pnl)} (${s.pnlPct.toFixed(2)}%)</td></tr>`;
     }).join('');
 
+    // Trades typed in the checklist on this device. Hidden when there are none.
+    if (!rows && !history) return window.TDJ.logHTML();
     return `
       ${window.TDJ.logHTML()}
-      <section class="card"><h2>Checklist trades <span class="small muted">typed by hand on this device</span></h2>${rows || '<p>None today.</p>'}</section>
-      <section class="card"><h2>Checklist trades, past days</h2>
-        ${history ? `<table class="tbl"><tr><th>Date</th><th>Trades</th><th>W/L</th><th>P&amp;L</th></tr>${history}</table>` : '<p>No previous days yet.</p>'}
-        <p><button id="export">Export all data (JSON)</button></p>
+      <section class="card"><h2>Checklist trades <span class="small muted">typed by hand on this device</span></h2>
+        ${rows || '<p class="small">None today.</p>'}
+        ${history ? `<details class="more" data-k="hist"><summary>Past days</summary><table class="tbl"><tr><th>Date</th><th>Trades</th><th>W/L</th><th>P&amp;L</th></tr>${history}</table></details>` : ''}
       </section>`;
   };
 
@@ -413,14 +429,14 @@
     return `
       <form id="settings-form">
         <section class="card">
-          <h2>Recommended sessions</h2>
-          <p class="small">Advice only: you can trade at any hour. Times are in the market's own time zone (daylight saving handled for you). The Today tab shows them in your time.</p>
+          <h2>Market times</h2>
+          <p class="small">Advice only: you can trade at any hour. Times are in the market's own time zone (summer time is handled for you). The Today page shows them in your time.</p>
           ${sess}
-          <button type="button" id="add-sess">+ Add session</button>
+          <button type="button" class="ghost" id="add-sess">+ Add market time</button>
         </section>
         <section class="card">
           <h2>Daily limits</h2>
-          <p class="warn">Limit changes always apply from tomorrow (05:00). Today's locks can't be loosened.</p>
+          <p class="note">Changes start tomorrow at 05:00. Today's locks can't be made easier.</p>
           <div class="grid2">
             ${num('maxDailyLossPct', 'Max daily loss (%)')}
             ${num('dailyTargetPct', 'Daily profit target (%)')}
@@ -442,7 +458,12 @@
           </div>
         </section>
         <button class="primary">Save settings</button>
-      </form>`;
+      </form>
+      <section class="card" style="margin-top:1rem">
+        <h2>Backup</h2>
+        <p class="small">Save a copy of your check-ins and checklist trades from this device.</p>
+        <button type="button" class="ghost" id="export">Download my data</button>
+      </section>`;
   };
 
   function readSettingsForm(form) {
@@ -580,10 +601,28 @@
     const t = (location.hash || '#today').slice(1);
     return views[t] ? t : 'today';
   }
+  // Put new HTML in the page. Open sections stay open, and the page only
+  // fades in when you switch tabs (not on the quiet refresh every 15s).
+  let shownTab = null;
+  function setView(html, tab) {
+    const view = $('#view');
+    const open = new Set($$('details[open][data-k]', view).map((el) => el.dataset.k));
+    view.innerHTML = html;
+    open.forEach((k) => { const el = $(`details[data-k="${k}"]`, view); if (el) el.open = true; });
+    if (tab !== shownTab) {
+      view.classList.remove('enter');
+      void view.offsetWidth; // restart the animation
+      view.classList.add('enter');
+      if (shownTab !== null) window.scrollTo({ top: 0 });
+      shownTab = tab;
+    } else {
+      view.classList.remove('enter');
+    }
+  }
   function render() {
     const tab = currentTab();
     $$('#tabs a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
-    $('#view').innerHTML = views[tab]();
+    setView(views[tab](), tab);
     if (tab === 'trade') updateVerdict($('#trade-form'));
     sync();
   }
@@ -596,7 +635,7 @@
     toast: (m) => alertBox(m),
     onChange: () => {
       const tab = currentTab();
-      if (['journal', 'review'].includes(tab)) $('#view').innerHTML = views[tab]();
+      if (['journal', 'review'].includes(tab)) setView(views[tab](), tab);
     },
   });
 
@@ -649,8 +688,8 @@
     if (changed && currentTab() === 'today') render();
     const allowed = guardStatus ? guardStatus.allowed_now : pass.allowed;
     $('#blocker-status').innerHTML = blockerOk
-      ? `🖥️ Desktop guard connected · trading apps <b>${allowed ? 'unlocked' : 'blocked'}</b>`
-      : '🖥️ Desktop blocker not running (see README). This app can\'t close other apps on its own.';
+      ? `<span class="dot ${allowed ? 'on' : 'off'}"></span><span>Guard is on · MT5 is <b>${allowed ? 'open' : 'closed'}</b></span>`
+      : '<span class="dot"></span><span>Desktop guard is not running. This page alone can\'t close MT5.</span>';
   }
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {

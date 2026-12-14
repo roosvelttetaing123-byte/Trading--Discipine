@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f172a">
+  <meta name="theme-color" content="#0b0f16">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Trading Discipline</title>
   <link rel="manifest" href="manifest.webmanifest">
@@ -13,17 +13,17 @@
 </head>
 <body>
   <header class="top">
-    <div class="brand">🛡️ Trading Discipline</div>
+    <div class="brand"><img src="icon.svg" alt="">Trading Discipline</div>
     <div class="clock" id="clock"></div>
   </header>
-  <nav class="tabs" id="tabs">
+  <div class="tabs-wrap"><nav class="tabs" id="tabs">
     <a href="#today" data-tab="today">Today</a>
     <a href="#checkin" data-tab="checkin">Check-in</a>
     <a href="#trade" data-tab="trade">New trade</a>
     <a href="#journal" data-tab="journal">Journal</a>
     <a href="#review" data-tab="review">Review</a>
     <a href="#settings" data-tab="settings">Settings</a>
-  </nav>
+  </nav></div>
   <main id="view"></main>
   <footer class="foot" id="blocker-status"></footer>
   <script src="logic.js"></script>

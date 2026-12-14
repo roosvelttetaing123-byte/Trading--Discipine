@@ -38,41 +38,46 @@
   function tradeCard(t) {
     const pnlCls = t.pnl < 0 ? 'neg' : 'pos';
     const head = `
-      <div><b>${esc(t.symbol)}</b> ${t.side === 'buy' ? '▲ Buy' : '▼ Sell'} ${esc(t.volume)} lots ·
-        <b class="${pnlCls}">${money(t.pnl)}</b> · <b class="${pnlCls}">${fmtR(t.r)}</b></div>
-      <div class="small">${when(t.closed)} · ${esc(t.session)}${t.risk > 0 ? ` · risked ${t.risk.toFixed(2)}` : ' · <span class="warn">no stop loss</span>'}</div>`;
+      <div class="trade-head">
+        <div><span class="sym">${esc(t.symbol)}</span><span class="side ${t.side === 'buy' ? 'buy' : 'sell'}">${t.side === 'buy' ? 'Buy' : 'Sell'}</span> <span class="small">${esc(t.volume)} lots</span></div>
+        <div class="trade-res ${pnlCls}">${money(t.pnl)} <span class="small">·</span> ${fmtR(t.r)}</div>
+      </div>
+      <div class="meta">${when(t.closed)} · ${esc(t.session)}${t.risk > 0 ? ` · risked ${t.risk.toFixed(2)}` : ' · <span class="warn">no stop loss</span>'}</div>`;
     const shot = t.shot ? `<a href="${api}/api/journal/shot/${encodeURIComponent(t.shot)}" target="_blank"><img class="shot" src="${api}/api/journal/shot/${encodeURIComponent(t.shot)}" alt="screenshot"></a>` : '';
     const link = t.link ? `<a href="${esc(t.link)}" target="_blank" rel="noopener">chart</a>` : '';
     if (t.tagged && filter !== 'edit:' + t.id) {
       return `<div class="trade closed">${head}
-        <div>Trade type: <b>${esc(t.setup)}</b>${t.mistakes.length ? ` · <span class="warn">${t.mistakes.map(esc).join(', ')}</span>` : ' · no mistakes'}</div>
+        <div class="tagline"><b>${esc(t.setup)}</b>${t.mistakes.length ? ` · <span class="warn">${t.mistakes.map(esc).join(', ')}</span>` : ' · <span class="pos">no mistakes</span>'}</div>
         ${t.notes ? `<div class="small">${esc(t.notes)}</div>` : ''}
         <div class="row small">${link} <button class="link j-edit" data-id="${esc(t.id)}">edit</button></div>${shot}</div>`;
     }
     const setups = data.setups.map((s) => `<option ${s === t.setup ? 'selected' : ''}>${esc(s)}</option>`).join('');
-    const mistakes = data.mistakes.map((m) => `<label class="check"><input type="checkbox" name="mistakes" value="${esc(m)}" ${t.mistakes.includes(m) ? 'checked' : ''}> ${esc(m)}</label>`).join('');
+    const mistakes = data.mistakes.map((m) => `<label class="chip bad"><input type="checkbox" name="mistakes" value="${esc(m)}" ${t.mistakes.includes(m) ? 'checked' : ''}> ${esc(m)}</label>`).join('');
+    const hasExtra = t.notes || t.link || t.shot || t.risk_manual;
     return `<form class="trade open j-tag" data-id="${esc(t.id)}">${head}
-      ${t.must_tag ? '<p class="small warn">Choose the trade type and click Save. Then MT5 opens again.</p>' : ''}
-      <label class="field"><span><b>Trade type</b> (must choose)</span>
+      ${t.must_tag ? '<div class="note" style="margin-top:.8rem">Choose the trade type and click Save. Then MT5 opens again.</div>' : ''}
+      <label class="field"><span>1. Trade type</span>
         <select name="setup"><option value="">Choose…</option>${setups}<option value="__new">+ Add a new trade type…</option></select></label>
       <label class="field j-newsetup" hidden><span>Name of the new trade type</span><input name="newsetup" maxlength="60"></label>
-      <fieldset><legend class="small"><b>Mistakes</b> (optional). Tick what went wrong. Tick nothing if you followed your plan.</legend>${mistakes}</fieldset>
-      <label class="field"><span><b>Notes</b> (optional). What happened? What will you do next time?</span><textarea name="notes" rows="2">${esc(t.notes)}</textarea></label>
-      ${t.risk > 0 && !t.risk_manual ? '' : `<label class="field"><span><b>Risk</b> (optional). How much money would you lose if the stop loss was hit?</span><input type="number" step="0.01" min="0" name="risk" value="${t.risk_manual || ''}"></label>`}
-      <label class="field"><span><b>Chart link</b> (optional)</span><input name="link" value="${esc(t.link)}" placeholder="https://…"></label>
-      <label class="field"><span><b>Chart picture</b> (optional). Choose a file, or press Ctrl+V here.</span><input type="file" name="shot" accept="image/png,image/jpeg,image/webp"></label>
-      ${shot}
-      <button>Save</button></form>`;
+      <fieldset><legend>2. Mistakes <span class="opt">(optional)</span><br><small>Tap what went wrong. Tap nothing if you followed your plan.</small></legend>${mistakes}</fieldset>
+      <details class="more" ${hasExtra ? 'open' : ''}><summary>Add notes or a chart <span class="opt">(optional)</span></summary>
+        <label class="field"><span>Notes</span><textarea name="notes" rows="2" placeholder="What happened? What will you do next time?">${esc(t.notes)}</textarea></label>
+        ${t.risk > 0 && !t.risk_manual ? '' : `<label class="field"><span>Risk</span><small>How much money would you lose if the stop loss was hit?</small><input type="number" step="0.01" min="0" name="risk" value="${t.risk_manual || ''}"></label>`}
+        <label class="field"><span>Chart link</span><input name="link" value="${esc(t.link)}" placeholder="https://…"></label>
+        <label class="field"><span>Chart picture</span><small>Choose a file, or press Ctrl+V here.</small><input type="file" name="shot" accept="image/png,image/jpeg,image/webp"></label>
+        ${shot}
+      </details>
+      <button class="primary">Save</button></form>`;
   }
 
   function statTable(title, rows, note = '') {
     if (!rows.length) return '';
     const body = rows.map((g) => `<tr>
-        <td>${esc(g.name)}${g.trust ? '' : ' <span class="small muted">(few trades)</span>'}</td>
+        <td>${esc(g.name)}${g.trust ? '' : '<span class="few">few trades</span>'}</td>
         <td>${g.trades}</td><td>${g.win_rate}%</td>
         <td class="${(g.avg_r ?? 0) < 0 ? 'neg' : 'pos'}"><b>${fmtR(g.avg_r)}</b></td>
         <td class="${g.pnl < 0 ? 'neg' : 'pos'}">${money(g.pnl)}</td></tr>`).join('');
-    return `<h3>${title}</h3>${note}<table class="tbl"><tr><th></th><th>Trades</th><th>Wins</th><th>Avg R</th><th>Money</th></tr>${body}</table>`;
+    return `${title ? `<h3>${title}</h3>` : ''}${note}<table class="tbl"><tr><th></th><th>Trades</th><th>Wins</th><th>Avg R</th><th>Money</th></tr>${body}</table>`;
   }
 
   function verdict(st) {
@@ -104,12 +109,17 @@
         <div><b class="${(o.avg_r ?? 0) < 0 ? 'neg' : 'pos'}">${fmtR(o.avg_r)}</b><span>average per trade</span></div>
         <div><b class="${o.pnl < 0 ? 'neg' : 'pos'}">${money(o.pnl)}</b><span>money</span></div>
       </div>
-      <p class="small"><b>What is R?</b> 1R = the money you risk on one trade (from entry to stop loss). +2R = you won 2 times your risk. −1R = you lost your full risk. If the average is above 0, this trade type makes money over time. Below 0, it loses money.${st.no_stop ? ` <span class="warn">${st.no_stop} trade(s) had no stop loss, so R can't be counted for them.</span>` : ''}</p>
       ${verdict(st)}
+      ${st.no_stop ? `<p class="small warn">${st.no_stop} trade(s) had no stop loss, so R can't be counted for them.</p>` : ''}
       ${statTable('By trade type', st.by_setup)}
-      ${statTable('By mistake', st.by_mistake, '<p class="small">How much each mistake costs you, per trade.</p>')}
-      ${statTable('By pair', st.by_symbol)}
-      ${statTable('By market session (when you opened the trade)', st.by_session)}`;
+      <details class="more" data-k="whatr"><summary>What is R?</summary>
+        <p class="small">1R = the money you risk on one trade (from entry to stop loss). +2R = you won 2 times your risk. −1R = you lost your full risk. If the average is above 0, this trade type makes money over time. Below 0, it loses money.</p>
+      </details>
+      <details class="more" data-k="morestats"><summary>More numbers: mistakes, pairs, market times</summary>
+        ${statTable('By mistake', st.by_mistake, '<p class="small">How much each mistake costs you, per trade.</p>')}
+        ${statTable('By pair', st.by_symbol)}
+        ${statTable('By market time (when you opened the trade)', st.by_session)}
+      </details>`;
   }
 
   function logHTML() {
@@ -119,20 +129,22 @@
     return `
       <section class="card">
         <h2>My trades <span class="small muted">MT5 adds them by itself</span></h2>
-        <div class="row small">
-          <button class="link j-filter ${filter === 'todo' ? 'active' : ''}" data-f="todo">Need notes (${todo.length})</button>
-          <button class="link j-filter ${filter !== 'todo' ? 'active' : ''}" data-f="all">All (${data.total})</button>
+        <div class="seg">
+          <button type="button" class="j-filter ${filter === 'todo' ? 'active' : ''}" data-f="todo">Need notes (${todo.length})</button>
+          <button type="button" class="j-filter ${filter !== 'todo' ? 'active' : ''}" data-f="all">All (${data.total})</button>
         </div>
         ${data.untagged ? `<p class="warn">MT5 is closed until you save notes for ${data.untagged === 1 ? 'your last trade' : `your last ${data.untagged} trades`}.</p>` : ''}
-        ${list.map(tradeCard).join('') || '<p>All trades have notes. 👍</p>'}
+        ${list.map(tradeCard).join('') || '<p class="small">All trades have notes. 👍</p>'}
       </section>
       <section class="card"><h2>What makes you money</h2>${statsHTML(data.stats)}</section>
-      <section class="card"><h2>Edit your lists</h2>
+      <section class="card">
+        <details class="more" data-k="lists"><summary>Change my trade types and mistakes</summary>
         <form class="j-lists">
-          <label class="field"><span>Trade types (one per line)</span><textarea name="setups" rows="4">${esc(data.setups.join('\n'))}</textarea></label>
-          <label class="field"><span>Mistakes (one per line)</span><textarea name="mistakes" rows="5">${esc(data.mistakes.join('\n'))}</textarea></label>
+          <label class="field"><span>Trade types</span><small>One per line.</small><textarea name="setups" rows="4">${esc(data.setups.join('\n'))}</textarea></label>
+          <label class="field"><span>Mistakes</span><small>One per line.</small><textarea name="mistakes" rows="5">${esc(data.mistakes.join('\n'))}</textarea></label>
           <button>Save lists</button>
         </form>
+        </details>
       </section>`;
   }
 
@@ -143,7 +155,7 @@
     const st = rv.stats;
     const o = st.overall;
     const head = rv.due
-      ? '<p class="warn"><b>New week. MT5 stays closed until you answer the 3 questions below about last week.</b></p>'
+      ? '<div class="note"><b>New week.</b> MT5 stays closed until you answer the 3 questions below about last week.</div>'
       : '<p class="small">From Saturday you can look back at this week. On Monday, MT5 stays closed until you answer the 3 questions below.</p>';
     const done = rv.done
       ? `<div class="verdict"><p><b>Saved.</b> Your goal for this week: “${esc(rv.done.focus)}”</p></div>`
@@ -161,7 +173,7 @@
           <div><b class="${o.pnl < 0 ? 'neg' : 'pos'}">${money(o.pnl)}</b><span>money</span></div>
         </div>
         ${statTable('Trade types this week', st.by_setup)}
-        ${statTable('Mistakes this week', st.by_mistake)}
+        ${st.by_mistake.length ? `<details class="more" data-k="wkmist"><summary>Mistakes this week</summary>${statTable('', st.by_mistake)}</details>` : ''}
       </section>
       <section class="card">
         ${done}${blocked}
@@ -169,7 +181,7 @@
           <label class="field"><span>1. What went well this week?</span><textarea name="worked" rows="2" required>${esc(v.worked)}</textarea></label>
           <label class="field"><span>2. What was your biggest mistake? Why did it happen?</span><textarea name="mistake" rows="2" required>${esc(v.mistake)}</textarea></label>
           <label class="field"><span>3. What one thing will you do better next week? (You will see it on the Today page all week.)</span><textarea name="focus" rows="2" required>${esc(v.focus)}</textarea></label>
-          <button ${rv.untagged ? 'disabled' : ''}>${rv.done ? 'Update review' : 'Save review'}</button>
+          <button class="primary" ${rv.untagged ? 'disabled' : ''}>${rv.done ? 'Update review' : 'Save review'}</button>
         </form>
       </section>`;
   }
