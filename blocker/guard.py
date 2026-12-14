@@ -20,6 +20,7 @@ import argparse
 import json
 import os
 import platform
+import socket
 import subprocess
 import sys
 import threading
@@ -128,6 +129,7 @@ class Guard:
         self.day = load_json(DAY_PATH)
         self.pass_ = load_json(PASS_PATH, {}) or {}
         self.feed_at = 0.0          # when we last got a fresh helper report
+        self.page_seen_at = 0.0     # when an open dashboard tab last talked to us
         self.open_positions = 0
         self.keep = []
         self.close = []
@@ -362,6 +364,18 @@ def set_sites_blocked(cfg, blocked, dry_run=False):
 
 # ---------------- HTTP server ----------------
 
+class Server(ThreadingHTTPServer):
+    """Only one guard may own the port. On Windows, SO_REUSEADDR (Python's
+    default for HTTPServer) lets a second guard bind the same port, so two
+    guards ran side by side and each opened its own browser tabs."""
+    allow_reuse_address = OS != "windows"
+
+    def server_bind(self):
+        if OS == "windows" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def make_handler(guard, cfg):
     allowed_origins = set(cfg.get("allowed_origins") or [])
 
@@ -405,6 +419,7 @@ def make_handler(guard, cfg):
 
         def do_GET(self):
             if self.path.startswith("/api/status"):
+                guard.page_seen_at = time.time()  # a dashboard tab is open
                 return self._json(200, guard.snapshot())
             if self.path.startswith("/api/journal/shot/"):
                 return self._shot(self.path.rsplit("/", 1)[1].split("?")[0])
@@ -448,6 +463,7 @@ def make_handler(guard, cfg):
             if not isinstance(body, dict):
                 return self._json(400, {"error": "bad json"})
             if self.path.startswith("/api/pass"):
+                guard.page_seen_at = time.time()  # an open dashboard tab sends this every 10 s
                 guard.set_pass(body)
                 return self._json(200, guard.snapshot())
             if self.path.startswith("/api/rules"):
@@ -486,6 +502,16 @@ class Enforcer:
         self.last_popup = 0.0
         self.last_state = None
         self.open_dashboard_with_mt5 = False
+
+    def open_dashboard(self, now):
+        """Open at most one dashboard tab: skip it if a tab is already open
+        (it checks in every 10 s; hidden tabs can slow to once a minute) or if
+        we opened one in the last 2 min."""
+        if now - self.guard.page_seen_at < 90 or now - self.last_popup < 120:
+            return False
+        self.last_popup = now
+        webbrowser.open(f"http://127.0.0.1:{self.cfg['port']}/#today")
+        return True
 
     def read_feed(self, now):
         path = self.dir / "feed.json"
@@ -535,7 +561,7 @@ class Enforcer:
         if mt5 and self.mt5_seen_since is None:
             self.mt5_seen_since = now
             if self.open_dashboard_with_mt5:  # "starts with MT5" in background mode
-                webbrowser.open(f"http://127.0.0.1:{cfg['port']}/#today")
+                self.open_dashboard(now)
         if not mt5:
             self.mt5_seen_since = None
 
@@ -575,9 +601,8 @@ class Enforcer:
             killed += close_apps(others, running, self.dry_run)
             if close_mt5:
                 killed += close_apps(mt5, running, self.dry_run)
-        if killed and cfg.get("open_dashboard_on_block") and now - self.last_popup > 120:
-            self.last_popup = now
-            webbrowser.open(f"http://127.0.0.1:{cfg['port']}/#today")
+        if killed and cfg.get("open_dashboard_on_block"):
+            self.open_dashboard(now)
         return why, killed
 
 
@@ -586,7 +611,7 @@ def run(args):
     guard = Guard(cfg)
     host = "0.0.0.0" if args.lan else "127.0.0.1"
     try:
-        server = ThreadingHTTPServer((host, cfg["port"]), make_handler(guard, cfg))
+        server = Server((host, cfg["port"]), make_handler(guard, cfg))
     except OSError:
         log("guard is already running")  # e.g. started again by MT5 or the watchdog
         return

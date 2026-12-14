@@ -1,5 +1,6 @@
 # Run: python3 -m unittest discover -s tests
 import sys
+import threading
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -196,6 +197,24 @@ class Enforce(unittest.TestCase):
             why, killed = self.run_tick({"terminal64.exe"}, T0 + 2)
         self.assertEqual(killed, ["terminal64.exe"])
 
+    def test_mt5_start_opens_one_tab_even_when_blocked(self):
+        self.e.open_dashboard_with_mt5 = True  # background mode
+        with mock.patch.object(guard.time, "time", return_value=T0):
+            why, killed = self.run_tick({"terminal64.exe"}, T0)  # no check-in: blocked
+        self.assertEqual(killed, ["terminal64.exe"])
+        self.assertEqual(guard.webbrowser.open.call_count, 1)
+        with mock.patch.object(guard.time, "time", return_value=T0 + 2):
+            self.run_tick(set(), T0 + 2)
+            self.run_tick({"terminal64.exe"}, T0 + 4)  # reopened right away
+        self.assertEqual(guard.webbrowser.open.call_count, 1)
+
+    def test_no_new_tab_when_dashboard_already_open(self):
+        self.e.open_dashboard_with_mt5 = True
+        self.g.page_seen_at = T0 - 5
+        with mock.patch.object(guard.time, "time", return_value=T0):
+            self.run_tick({"terminal64.exe"}, T0)
+        guard.webbrowser.open.assert_not_called()
+
     def test_no_api_unlocks(self):
         with mock.patch.object(guard.time, "time", return_value=T0):
             self.g.apply_feed(won(3), T0)
@@ -242,6 +261,35 @@ def hdeal(pos, entry, t, profit=0.0, risk=0.0, side="buy", vol=0.5, price=1.1, s
         d["risk"] = risk
     return d
 
+
+class SingleGuard(unittest.TestCase):
+    def test_second_guard_cannot_take_the_port(self):
+        from http.server import BaseHTTPRequestHandler
+        first = guard.Server(("127.0.0.1", 0), BaseHTTPRequestHandler)
+        try:
+            with self.assertRaises(OSError):
+                guard.Server(("127.0.0.1", first.server_address[1]), BaseHTTPRequestHandler)
+        finally:
+            first.server_close()
+
+    def test_open_dashboard_tab_is_noticed(self):
+        import tempfile, urllib.request
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(guard, "PASS_PATH", Path(d) / "pass.json"), \
+                mock.patch.object(guard, "DAY_PATH", Path(d) / "day.json"), \
+                mock.patch.object(guard, "JOURNAL_PATH", Path(d) / "journal.json"):
+            cfg = guard.load_config()
+            g = guard.Guard(cfg)
+            srv = guard.Server(("127.0.0.1", 0), guard.make_handler(g, cfg))
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}/api/pass",
+                                             data=b'{"allowed": false}', method="POST")
+                urllib.request.urlopen(req).read()
+            finally:
+                srv.shutdown()
+                srv.server_close()
+            self.assertGreater(g.page_seen_at, 0)
 
 if __name__ == "__main__":
     unittest.main()
