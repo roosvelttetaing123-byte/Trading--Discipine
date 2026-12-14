@@ -7,6 +7,8 @@
 //|    deals to Common\Files\TradingDiscipline\feed.json             |
 //|  * writes the last 90 days of deals to history.json (trade log)  |
 //|  * reads the guard's command.json and obeys it:                  |
+//|  (only with InpAutoClose = true; it is off by default and then  |
+//|   it never closes a trade, it only shows a warning)              |
 //|      locked       -> close every position, delete every order    |
 //|      max_reached  -> close any position the guard didn't keep    |
 //|                      (your trade over the daily max) and delete  |
@@ -23,6 +25,7 @@
 
 input int InpSlippagePoints = 50;   // max slippage when closing (points)
 input int InpHistoryDays    = 90;   // days of closed trades sent to the trade log
+input bool InpAutoClose     = false; // close trades by itself (off: it only warns, never touches a trade)
 
 const string DIR      = "TradingDiscipline";
 const string FEED     = "TradingDiscipline\\feed.json";
@@ -216,6 +219,12 @@ bool Kept(const string s, const long id) { return InList(s, "keep", id); }
 //--- no stop loss, or too much at risk: the guard lists them under "close"
 void CloseRuleBreakers(const string cmd)
   {
+   if(!InpAutoClose)
+     {
+      if(StringFind(cmd, "\"close\":[\"") >= 0)
+         Comment("Warning: a trade has no stop loss or risks more than your max per trade.");
+      return;
+     }
    if(StringFind(cmd, "\"close\":[]") >= 0 || StringFind(cmd, "\"close\":[") < 0) return;
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
@@ -244,6 +253,12 @@ void Obey()
    if(dayStart > 0 && (long)TimeGMT() - dayStart >= 86400) { locked = false; maxed = false; } // yesterday's
    else if(written > 0 && (long)TimeGMT() - written <= 30) CloseRuleBreakers(cmd);   // only on a fresh command
    if(!locked && !maxed) return;
+   if(!InpAutoClose)   // you asked: never close a trade automatically
+     {
+      Comment(locked ? "ENOUGH. Trading is locked until tomorrow. Close your trades yourself."
+                     : "Daily trade limit reached. No new trades today.");
+      return;
+     }
 
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {

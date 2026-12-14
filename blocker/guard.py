@@ -567,6 +567,8 @@ class Enforcer:
 
         snap = g.snapshot()
         helper_fresh = now - g.feed_at < 15
+        # MT5 just opened: give the helper a moment to report open trades
+        starting = bool(mt5) and not helper_fresh and now - (self.mt5_seen_since or now) < 30
         why = None
         close_mt5 = False
         if snap["locked"]:
@@ -577,14 +579,14 @@ class Enforcer:
         elif mt5 and not helper_fresh and now - max(self.mt5_seen_since or now, g.feed_at) > cfg["helper_grace_seconds"]:
             why = "The MT5 helper isn't running, so your trades can't be watched. Attach TradingDiscipline to a chart."
             close_mt5 = True
-        elif snap["untagged"] and not (helper_fresh and g.open_positions > 0):
+        elif snap["untagged"] and not (helper_fresh and g.open_positions > 0) and not starting:
             n = snap["untagged"]
             why = f"Save notes for your last {'trade' if n == 1 else f'{n} trades'} first (Journal page). Then MT5 opens again."
             close_mt5 = True
-        elif snap["review_due"] and not (helper_fresh and g.open_positions > 0):
+        elif snap["review_due"] and not (helper_fresh and g.open_positions > 0) and not starting:
             why = "New week. Answer the weekly review first (Review page). Then MT5 opens again."
             close_mt5 = True
-        elif not snap["checkin_ok"] and not (helper_fresh and g.open_positions > 0):
+        elif not snap["checkin_ok"] and not (helper_fresh and g.open_positions > 0) and not starting:
             # open positions stay manageable; new trading needs a check-in
             why = "Do your check-in first. " + "; ".join(snap.get("pass_reasons") or [])
             close_mt5 = True

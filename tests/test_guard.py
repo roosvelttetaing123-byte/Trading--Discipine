@@ -200,12 +200,15 @@ class Enforce(unittest.TestCase):
     def test_mt5_start_opens_one_tab_even_when_blocked(self):
         self.e.open_dashboard_with_mt5 = True  # background mode
         with mock.patch.object(guard.time, "time", return_value=T0):
-            why, killed = self.run_tick({"terminal64.exe"}, T0)  # no check-in: blocked
+            why, killed = self.run_tick({"terminal64.exe"}, T0)  # no check-in, but MT5 just opened
+        self.assertEqual(killed, [])  # the helper gets time to report open trades
+        with mock.patch.object(guard.time, "time", return_value=T0 + 31):
+            why, killed = self.run_tick({"terminal64.exe"}, T0 + 31)
         self.assertEqual(killed, ["terminal64.exe"])
         self.assertEqual(guard.webbrowser.open.call_count, 1)
-        with mock.patch.object(guard.time, "time", return_value=T0 + 2):
-            self.run_tick(set(), T0 + 2)
-            self.run_tick({"terminal64.exe"}, T0 + 4)  # reopened right away
+        with mock.patch.object(guard.time, "time", return_value=T0 + 33):
+            self.run_tick(set(), T0 + 33)
+            self.run_tick({"terminal64.exe"}, T0 + 35)  # reopened right away
         self.assertEqual(guard.webbrowser.open.call_count, 1)
 
     def test_no_new_tab_when_dashboard_already_open(self):
