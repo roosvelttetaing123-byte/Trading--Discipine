@@ -1,49 +1,7 @@
 {
   "port": 8765,
-  "check_every_seconds": 2,
-  "apps": {
-    "windows": [
-      "terminal64.exe",
-      "terminal.exe",
-      "TradingView.exe",
-      "cTrader.exe",
-      "NinjaTrader.exe"
-    ],
-    "darwin": [
-      "MetaTrader 5",
-      "MetaTrader 4",
-      "TradingView",
-      "cTrader"
-    ],
-    "linux": [
-      "terminal64.exe",
-      "terminal.exe",
-      "tradingview"
-    ]
-  },
-  "mt5_apps": {
-    "windows": [
-      "terminal64.exe"
-    ],
-    "darwin": [
-      "MetaTrader 5"
-    ],
-    "linux": [
-      "terminal64.exe"
-    ]
-  },
+  "check_every_seconds": 1,
   "mt5_common_files": "",
-  "helper_grace_seconds": 90,
-  "flatten_grace_seconds": 30,
-  "require_checkin": true,
-  "block_websites": false,
-  "websites": [
-    "tradingview.com",
-    "www.tradingview.com",
-    "web.metatrader.app",
-    "trade.metatrader5.com",
-    "trade.metatrader4.com"
-  ],
-  "allowed_origins": [],
-  "open_dashboard_on_block": true
+  "block_new_trades": true,
+  "allowed_origins": []
 }

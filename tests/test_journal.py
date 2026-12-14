@@ -5,7 +5,6 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "blocker"))
-import daylock  # noqa: E402
 import journal  # noqa: E402
 from test_guard import hdeal  # noqa: E402
 
@@ -135,47 +134,6 @@ class WeeklyReview(unittest.TestCase):
     def test_late_night_trade_belongs_to_previous_trading_day(self):
         sat_2am = datetime(2026, 12, 12, 2, 0).timestamp()
         self.assertEqual(journal.trade_day(sat_2am), "2026-12-11")
-
-
-class RiskRule(unittest.TestCase):
-    def day(self, **rules):
-        st, _ = daylock.roll(None, rules, datetime.fromtimestamp(MON), MON)
-        return st
-
-    def run_feed(self, st, info, now):
-        return daylock.evaluate(st, {"login": "1", "balance": 10000, "equity": 10000, "positions": [p["id"] for p in info],
-                                     "pos_info": info, "deals": [{"pos": p["id"], "entry": "in", "t": MON, "profit": 0} for p in info]}, now)
-
-    def test_grace_then_close_without_stop(self):
-        st = self.day()
-        info = [{"id": "1", "symbol": "XAUUSD", "sl": 0, "risk": 0}]
-        self.assertEqual(self.run_feed(st, info, MON)["close"], [])
-        self.assertEqual(self.run_feed(st, info, MON + 19)["close"], [])
-        self.assertEqual(self.run_feed(st, info, MON + 20)["close"], ["1"])
-
-    def test_stop_added_in_time_is_fine(self):
-        st = self.day()
-        self.run_feed(st, [{"id": "1", "sl": 0, "risk": 0}], MON)
-        self.assertEqual(self.run_feed(st, [{"id": "1", "sl": 1.1, "risk": 95}], MON + 30)["close"], [])
-
-    def test_too_much_risk(self):
-        st = self.day()
-        self.run_feed(st, [{"id": "1", "sl": 1.1, "risk": 104}], MON)
-        self.assertEqual(self.run_feed(st, [{"id": "1", "sl": 1.1, "risk": 104}], MON + 30)["close"], [])  # 1.04%: spread
-        st = self.day()
-        self.run_feed(st, [{"id": "2", "sl": 1.1, "risk": 150}], MON)
-        out = self.run_feed(st, [{"id": "2", "sl": 1.1, "risk": 150}], MON + 30)
-        self.assertEqual(out["close"], ["2"])
-        self.assertIn("1.50%", st["risk_closes"][0]["why"])
-
-    def test_stop_in_profit_is_fine(self):
-        st = self.day()
-        self.run_feed(st, [{"id": "1", "sl": 1.1, "risk": -40}], MON)
-        self.assertEqual(self.run_feed(st, [{"id": "1", "sl": 1.1, "risk": -40}], MON + 60)["close"], [])
-
-    def test_risk_rule_bounds(self):
-        r = daylock.clean_rules({"max_risk_pct": 50, "stop_grace_seconds": 0})
-        self.assertEqual((r["max_risk_pct"], r["stop_grace_seconds"]), (5.0, 5))
 
 
 if __name__ == "__main__":

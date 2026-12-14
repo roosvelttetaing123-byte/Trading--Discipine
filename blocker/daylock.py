@@ -1,55 +1,59 @@
 """
-Daily lock engine for the desktop guard. Pure logic, no I/O, so it is easy to test.
+Daily rules, the FTMO way. Pure logic, no I/O, so it is easy to test.
 
-The guard feeds it what MT5 reports (balance, equity, open positions, today's
-deals) and it decides whether the day is over. Once the day is locked it stays
-locked until the next day roll (05:00 local by default). There is no unlock.
+Like FTMO, the app has a few rules, each with one clear number, and shows how
+much room is left. It never closes MT5 and never touches a trade that is
+already open. It only acts when a rule says the day is done:
 
-Locks:
-  * target    equity reached +daily_target_pct          -> "Target hit. Enough!"
-  * giveback  after being up giveback_arm_pct (closed P&L), equity fell back
-              to (1 - giveback_share) of that peak
-  * maxloss   equity down max_daily_loss_pct
-  * trades    max_trades_per_day trades taken and all of them closed
-Trade max_trades_per_day + 1 is closed by the MT5 helper the moment it opens.
+  * trades   you opened max_trades_per_day trades today
+  * target   equity reached +daily_target_pct today
+  * maxloss  equity fell to -max_daily_loss_pct today
 
-Every trade also needs a stop loss and may risk at most max_risk_pct of the
-day's starting balance. You get stop_grace_seconds after opening to set the
-stop (for market orders); after that the helper closes the trade.
+Once the day is done, new trades are blocked until the next day: the MT5
+helper closes a trade opened after that moment within its first seconds
+(like a rejected order) and deletes pending orders. Trades that were already
+open stay open. You manage them yourself.
+
+The day is FTMO's day: it starts at 00:00 Prague time (06:00 in Phnom Penh
+in winter, 05:00 in summer).
+
+It also shows FTMO's own two limits for the account, so you always see the
+room left before FTMO would fail the account:
+  * FTMO daily loss: balance at day start - ftmo_daily_loss_pct of account size
+  * FTMO max loss:   account size - ftmo_max_loss_pct of account size
 
 Rules are frozen into the day when it starts. Edits wait for the next day.
 """
 import copy
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+
+VERSION = 2
 
 DEFAULT_RULES = {
+    "max_trades_per_day": 2,
     "daily_target_pct": 3.0,
     "max_daily_loss_pct": 2.0,
-    "giveback_arm_pct": 1.0,
-    "giveback_share": 0.5,
-    "max_trades_per_day": 2,
-    "max_risk_pct": 1.0,
-    "stop_grace_seconds": 20,
-    "day_starts_at": "05:00",
+    "account_size": 0,           # 0 = guess from the balance (10k, 25k, 50k, 100k, 200k)
+    "ftmo_daily_loss_pct": 5.0,  # 2-Step: 5%. 1-Step: 3%.
+    "ftmo_max_loss_pct": 10.0,
 }
 
 LIMITS = {  # sane bounds so a typo can't switch a rule off
+    "max_trades_per_day": (1, 10),
     "daily_target_pct": (0.1, 20.0),
     "max_daily_loss_pct": (0.1, 10.0),
-    "giveback_arm_pct": (0.1, 20.0),
-    "giveback_share": (0.1, 0.9),
-    "max_trades_per_day": (1, 10),
-    "max_risk_pct": (0.1, 5.0),
-    "stop_grace_seconds": (5, 120),
+    "account_size": (0, 10_000_000),
+    "ftmo_daily_loss_pct": (1.0, 10.0),
+    "ftmo_max_loss_pct": (1.0, 20.0),
 }
-INT_RULES = ("max_trades_per_day", "stop_grace_seconds")
-RISK_TOLERANCE = 1.05  # spread and rounding: 1% may show as 1.04%
+INT_RULES = ("max_trades_per_day", "account_size")
+FTMO_SIZES = (10_000, 25_000, 50_000, 100_000, 200_000)
+BLOCK_WINDOW = 15  # seconds: only a trade this new can be blocked (closed)
 
 HEADLINE = {
-    "target": "Target hit. Enough!",
-    "giveback": "You're giving it back. Enough!",
-    "maxloss": "Max daily loss. Enough!",
-    "trades": "Enough!",
+    "trades": "Done for today",
+    "target": "Target hit. Done for today",
+    "maxloss": "Daily loss limit. Done for today",
 }
 
 
@@ -57,15 +61,7 @@ def clean_rules(raw):
     rules = copy.deepcopy(DEFAULT_RULES)
     for k, v in (raw or {}).items():
         if k not in DEFAULT_RULES:
-            continue
-        if k == "day_starts_at":
-            try:
-                h, m = str(v).split(":")
-                if 0 <= int(h) < 24 and 0 <= int(m) < 60:
-                    rules[k] = f"{int(h):02d}:{int(m):02d}"
-            except ValueError:
-                pass
-            continue
+            continue  # old rules (give-back, risk, day start...) are ignored
         try:
             num = float(v)
         except (TypeError, ValueError):
@@ -76,157 +72,249 @@ def clean_rules(raw):
     return rules
 
 
-def day_bounds(now_local, day_starts_at):
-    """(day_key, start, next_start) for the trading day containing now_local (naive local time)."""
-    h, m = (int(x) for x in day_starts_at.split(":"))
-    start = now_local.replace(hour=h, minute=m, second=0, microsecond=0)
-    if now_local < start:
-        start -= timedelta(days=1)
-    return start.date().isoformat(), start, start + timedelta(days=1)
+# ---------------- FTMO day: 00:00 Prague (CET / CEST) ----------------
+
+def _last_sunday_utc(year, month):
+    d = datetime(year, month + 1, 1, 1, 0, tzinfo=timezone.utc) - timedelta(days=1)
+    return d - timedelta(days=(d.weekday() + 1) % 7)  # 01:00 UTC on the last Sunday
 
 
-def new_day(day_key, rules, day_start_ts, next_start_ts):
+def prague_offset(utc_dt):
+    """Hours Prague is ahead of UTC: 2 in summer (CEST), 1 in winter (CET).
+    EU rule: summer time from the last Sunday of March to the last Sunday of
+    October, switching at 01:00 UTC. No tz database needed (Windows has none)."""
+    y = utc_dt.year
+    return 2 if _last_sunday_utc(y, 3) <= utc_dt < _last_sunday_utc(y, 10) else 1
+
+
+def day_bounds(now_ts):
+    """(day_key, start_ts, next_start_ts) of the FTMO day containing now_ts."""
+    utc = datetime.fromtimestamp(now_ts, timezone.utc)
+    local = utc + timedelta(hours=prague_offset(utc))
+    day = local.date()
+
+    def midnight(d):
+        guess = datetime(d.year, d.month, d.day, tzinfo=timezone.utc) - timedelta(hours=1)
+        return (datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
+                - timedelta(hours=prague_offset(guess))).timestamp()
+
+    return day.isoformat(), midnight(day), midnight(day + timedelta(days=1))
+
+
+def guess_size(balance):
+    return min(FTMO_SIZES, key=lambda s: abs(s - balance))
+
+
+# ---------------- day state ----------------
+
+def new_day(day_key, rules, start_ts, next_ts):
     return {
+        "version": VERSION,
         "day": day_key,
         "rules": copy.deepcopy(rules),
-        "day_start": day_start_ts,
-        "next_start": next_start_ts,
+        "day_start": start_ts,
+        "next_start": next_ts,
         "accounts": {},
-        "locked": False,
-        "lock_kind": None,
-        "lock_reason": "",
-        "locked_at": None,
-        "trades": [],
-        "pnl_pct": 0.0,
-        "peak_pct": 0.0,
-        "pos_seen": {},
-        "risk_closes": [],
+        "login": None,   # last account the helper reported
     }
 
 
-def roll(state, rules_on_disk, now_local, now_ts):
-    """Start a new day if the old one is over. Rule edits (rules_on_disk) only
-    take effect here, so nothing you change today loosens today's locks."""
-    if state is not None and now_ts < state["next_start"]:
+def new_account(start_balance):
+    return {
+        "start": start_balance,
+        "balance": start_balance,
+        "equity": start_balance,
+        "trades": [],        # position ids opened today, in order
+        "open": [],          # position ids open now
+        "done": False,
+        "done_kind": None,
+        "done_reason": "",
+        "done_at": None,
+        "kept": [],          # open when the day ended: never touched
+        "seen": {},          # position id -> when we first saw it
+        "blocked": [],       # [{id, at}] new trades blocked after the day ended
+    }
+
+
+def roll(state, rules_on_disk, now_ts):
+    """Start a new day if the old one is over (or was saved by an older
+    version). Rule edits only take effect here."""
+    if state is not None and state.get("version") == VERSION and now_ts < state["next_start"]:
         return state, False
     rules = clean_rules(rules_on_disk)
-    key, start, nxt = day_bounds(now_local, rules["day_starts_at"])
-    return new_day(key, rules, start.timestamp(), nxt.timestamp()), True
+    key, start, nxt = day_bounds(now_ts)
+    return new_day(key, rules, start, nxt), True
 
 
-def _lock(state, kind, reason, now_ts):
-    if state["locked"]:
+def _done(acct, kind, reason, now_ts):
+    if acct["done"]:
         return
-    state.update(locked=True, lock_kind=kind, lock_reason=reason, locked_at=now_ts)
+    acct.update(done=True, done_kind=kind, done_reason=reason, done_at=now_ts, kept=list(acct["open"]))
 
 
 def evaluate(state, feed, now_ts):
     """
-    Update `state` with one MT5 report and decide locks.
+    Update `state` with one MT5 report and decide.
 
     feed = {"login": "123", "balance": float, "equity": float,
             "positions": [position_id, ...],              # open now
             "deals": [{"pos": id, "entry": "in"|"out", "t": utc_epoch,
                        "profit": profit + commission + swap + fee}, ...]}  # last ~36h
-    Returns {"keep": [position ids that may stay open]} for the helper.
+    Returns {"block": [ids of brand-new trades to close]} for the helper.
     """
     r = state["rules"]
     login = str(feed.get("login") or "?")
     balance = float(feed["balance"])
     equity = float(feed["equity"])
-    deals = [d for d in feed.get("deals") or [] if float(d.get("t", 0)) >= state["day_start"]]
-    realized_today = sum(float(d.get("profit", 0)) for d in deals)  # incl. commissions on entries
+    deals = sorted((d for d in feed.get("deals") or [] if float(d.get("t", 0)) >= state["day_start"]),
+                   key=lambda d: float(d.get("t", 0)))
+    realized_today = sum(float(d.get("profit", 0)) for d in deals)
 
     acct = state["accounts"].get(login)
     if acct is None:
-        # Reconstruct the balance at day start, so starting the guard late
-        # (or restarting it) doesn't reset the baseline.
-        acct = {"start": balance - realized_today}
+        # Balance at day start, rebuilt from today's deals, so starting the
+        # guard late (or restarting it) doesn't move the baseline.
+        acct = new_account(balance - realized_today)
         state["accounts"][login] = acct
+    state["login"] = login
     start = acct["start"] if acct["start"] > 0 else balance
+    acct.update(balance=balance, equity=equity)
+
+    open_now = [str(p) for p in feed.get("positions") or []]
+    for pid in open_now:
+        acct["seen"].setdefault(pid, now_ts)
+    acct["open"] = open_now
+
+    # Brand-new trades after the day ended: block them. Decided before this
+    # report can end the day, so the trade that ends it is never blocked.
+    block = []
+    if acct["done"]:
+        for pid in open_now:
+            if pid in acct["kept"]:
+                continue
+            if now_ts - acct["seen"][pid] <= BLOCK_WINDOW:
+                block.append(pid)
+                if not any(b["id"] == pid for b in acct["blocked"]):
+                    acct["blocked"].append({"id": pid, "at": now_ts})
+            else:
+                acct["kept"].append(pid)  # too late to block: leave it alone
+
+    for d in deals:
+        pid = str(d.get("pos"))
+        if d.get("entry") == "in" and pid not in acct["trades"] and pid not in block:
+            acct["trades"].append(pid)
+    for pid in open_now:  # an entry deal we haven't seen yet (history loading)
+        if pid not in acct["trades"] and pid not in block:
+            acct["trades"].append(pid)
+
     pnl_pct = (equity - start) / start * 100 if start > 0 else 0.0
-    closed_pct = (balance - start) / start * 100 if start > 0 else 0.0
-    acct.update(balance=balance, equity=equity, pnl_pct=pnl_pct)
-
-    # trades: distinct positions opened today, in order, across all accounts
-    for d in sorted(deals, key=lambda x: float(x.get("t", 0))):
-        key = f"{login}:{d.get('pos')}"
-        if d.get("entry") == "in" and key not in state["trades"]:
-            state["trades"].append(key)
-    allowed = state["trades"][: r["max_trades_per_day"]]
-    open_now = [f"{login}:{p}" for p in feed.get("positions") or []]
-    # a position we never saw an entry deal for (e.g. history not loaded yet)
-    for k in open_now:
-        if k not in state["trades"]:
-            state["trades"].append(k)
-
-    state["pnl_pct"] = pnl_pct
-    state["peak_pct"] = max(state["peak_pct"], closed_pct)
-    peak = state["peak_pct"]
-    n = len(state["trades"])
-
-    if pnl_pct >= r["daily_target_pct"] - 1e-9:
-        _lock(state, "target", f"+{pnl_pct:.2f}% today. Your target is {r['daily_target_pct']:g}%. Trades closed, profit kept. Done until tomorrow.", now_ts)
+    n = len(acct["trades"])
+    if n >= r["max_trades_per_day"]:
+        _done(acct, "trades", f"You took {n} of {r['max_trades_per_day']} trades.", now_ts)
+    elif pnl_pct >= r["daily_target_pct"] - 1e-9:
+        _done(acct, "target", f"+{pnl_pct:.2f}% today. Your target is +{r['daily_target_pct']:g}%.", now_ts)
     elif pnl_pct <= -r["max_daily_loss_pct"] + 1e-9:
-        _lock(state, "maxloss", f"{pnl_pct:.2f}% today. Your max daily loss is {r['max_daily_loss_pct']:g}%. Done until tomorrow.", now_ts)
-    elif peak >= r["giveback_arm_pct"] - 1e-9 and pnl_pct <= peak * (1 - r["giveback_share"]) + 1e-9:
-        _lock(state, "giveback", f"You were up +{peak:.2f}% and gave back to +{pnl_pct:.2f}%. Keep what's left. Done until tomorrow.", now_ts)
-    elif n >= r["max_trades_per_day"] and not [k for k in open_now if k in allowed]:
-        _lock(state, "trades", f"{n} trades today. Your max is {r['max_trades_per_day']}. Done until tomorrow.", now_ts)
-
-    keep = [] if state["locked"] else [k.split(":", 1)[1] for k in open_now if k in allowed]
-    close = risk_check(state, login, start, feed.get("pos_info"), now_ts)
-    return {"keep": [k for k in keep if k not in close], "close": close}
+        _done(acct, "maxloss", f"{pnl_pct:.2f}% today. Your limit is -{r['max_daily_loss_pct']:g}%.", now_ts)
+    return {"block": block}
 
 
-def risk_check(state, login, start_balance, pos_info, now_ts):
-    """Positions to close: no stop loss, or more than max_risk_pct at risk,
-    once the grace period after opening is over."""
+def account_view(state, login=None):
+    """Numbers for the dashboard, like FTMO's account page."""
     r = state["rules"]
-    max_risk_pct = r.get("max_risk_pct", DEFAULT_RULES["max_risk_pct"])
-    grace = r.get("stop_grace_seconds", DEFAULT_RULES["stop_grace_seconds"])
-    seen = state.setdefault("pos_seen", {})
-    log = state.setdefault("risk_closes", [])
-    max_money = start_balance * max_risk_pct / 100 * RISK_TOLERANCE
-    close = []
-    for p in pos_info or []:
-        pid = str(p.get("id"))
-        key = f"{login}:{pid}"
-        first = seen.setdefault(key, now_ts)
-        if now_ts - first < grace:
-            continue
-        sl = float(p.get("sl") or 0)
-        risk = float(p.get("risk") or 0)
-        why = None
-        if sl <= 0:
-            why = f"{p.get('symbol', '')} closed: no stop loss after {grace}s."
-        elif start_balance > 0 and risk > max_money:
-            why = (f"{p.get('symbol', '')} closed: risking {risk / start_balance * 100:.2f}% "
-                   f"at the stop. Your max is {max_risk_pct:g}% per trade.")
-        if why:
-            close.append(pid)
-            if not any(e["id"] == key for e in log):
-                log.append({"id": key, "at": now_ts, "why": why})
-    return close
+    login = login or state.get("login")
+    acct = state["accounts"].get(login) if login else None
+    if acct is None:
+        return None
+    start = acct["start"] if acct["start"] > 0 else acct["balance"]
+    eq = acct["equity"]
+    size = r["account_size"] or guess_size(start)
+    profit = eq - start
+    target_money = start * r["daily_target_pct"] / 100
+    my_floor = start - start * r["max_daily_loss_pct"] / 100
+    ftmo_daily_floor = start - size * r["ftmo_daily_loss_pct"] / 100
+    ftmo_max_floor = size - size * r["ftmo_max_loss_pct"] / 100
+    n = len(acct["trades"])
+    rnd = lambda v: round(v, 2)  # noqa: E731
+    return {
+        "login": login,
+        "size": size,
+        "size_guessed": not r["account_size"],
+        "start": rnd(start),
+        "balance": rnd(acct["balance"]),
+        "equity": rnd(eq),
+        "profit": rnd(profit),
+        "profit_pct": rnd(profit / start * 100) if start else 0,
+        "trades": n,
+        "open": len(acct["open"]),
+        "done": acct["done"],
+        "done_kind": acct["done_kind"],
+        "headline": HEADLINE.get(acct["done_kind"], ""),
+        "done_reason": acct["done_reason"],
+        "done_at": acct["done_at"],
+        "blocked": len(acct["blocked"]),
+        "objectives": [
+            {"key": "trades", "label": f"Max {r['max_trades_per_day']} trades",
+             "value": f"{n} of {r['max_trades_per_day']}", "ok": not acct["blocked"],  # kept unless you tried one more
+             "left": max(0, r["max_trades_per_day"] - n)},
+            {"key": "target", "label": f"Daily target +{r['daily_target_pct']:g}% (+{target_money:,.0f})",
+             "value": rnd(profit), "ok": True, "reached": profit >= target_money - 1e-9,
+             "left": rnd(target_money - profit)},
+            {"key": "maxloss", "label": f"My daily loss -{r['max_daily_loss_pct']:g}% (-{start - my_floor:,.0f})",
+             "value": rnd(profit), "ok": eq > my_floor + 1e-9, "left": rnd(eq - my_floor)},
+        ],
+        "ftmo": [
+            {"key": "ftmo_daily", "label": f"FTMO daily loss -{size * r['ftmo_daily_loss_pct'] / 100:,.0f}",
+             "floor": rnd(ftmo_daily_floor), "left": rnd(eq - ftmo_daily_floor), "ok": eq > ftmo_daily_floor},
+            {"key": "ftmo_max", "label": f"FTMO max loss -{size * r['ftmo_max_loss_pct'] / 100:,.0f}",
+             "floor": rnd(ftmo_max_floor), "left": rnd(eq - ftmo_max_floor), "ok": eq > ftmo_max_floor},
+        ],
+    }
 
 
 def public(state, rules_on_disk=None):
-    """What the dashboard and the lock screen show."""
+    """What the dashboard shows."""
     out = {
         "day": state["day"],
-        "locked": state["locked"],
-        "lock_kind": state["lock_kind"],
-        "headline": HEADLINE.get(state["lock_kind"], ""),
-        "lock_reason": state["lock_reason"],
-        "unlocks_at": state["next_start"],
-        "pnl_pct": round(state["pnl_pct"], 2),
-        "peak_pct": round(state["peak_pct"], 2),
-        "trades": len(state["trades"]),
+        "day_start": state["day_start"],
+        "next_start": state["next_start"],
         "rules": state["rules"],
-        "risk_closes": [e["why"] for e in state.get("risk_closes", [])][-5:],
+        "account": account_view(state),
     }
     if rules_on_disk is not None:
         nxt = clean_rules(rules_on_disk)
         if nxt != state["rules"]:
             out["tomorrow_rules"] = nxt
     return out
+
+
+def discipline(trades, login, max_trades, today_key, days=30):
+    """Like FTMO's Discipline Score, from your own closed trades: on how many
+    past days did you keep the max-trades rule, and what did those days earn
+    compared with the days you didn't. Today is left out (not finished)."""
+    by_day = {}
+    for t in trades:
+        if login and not str(t.get("id", "")).startswith(f"{login}:"):
+            continue
+        key = day_bounds(float(t["opened"]))[0]
+        if key >= today_key:
+            continue
+        d = by_day.setdefault(key, {"n": 0, "pnl": 0.0})
+        d["n"] += 1
+        d["pnl"] += float(t.get("pnl") or 0)
+    keys = sorted(by_day)[-days:]
+    kept = [by_day[k] for k in keys if by_day[k]["n"] <= max_trades]
+    broke = [by_day[k] for k in keys if by_day[k]["n"] > max_trades]
+    streak = 0
+    for k in reversed(keys):
+        if by_day[k]["n"] > max_trades:
+            break
+        streak += 1
+    return {
+        "days": len(keys),
+        "kept": len(kept),
+        "kept_pnl": round(sum(d["pnl"] for d in kept), 2),
+        "broke": len(broke),
+        "broke_pnl": round(sum(d["pnl"] for d in broke), 2),
+        "streak": streak,
+        "score": round(len(kept) / len(keys) * 100) if keys else None,
+    }
