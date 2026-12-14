@@ -2,6 +2,6 @@
   "port": 8765,
   "check_every_seconds": 1,
   "mt5_common_files": "",
-  "block_new_trades": true,
+  "block_new_trades": false,
   "allowed_origins": []
 }

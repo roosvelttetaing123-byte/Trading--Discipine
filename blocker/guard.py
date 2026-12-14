@@ -7,9 +7,10 @@ Trading Discipline desktop guard, the FTMO way.
   TradingDiscipline helper (mt5/TradingDiscipline.mq5).
 * Keeps your daily rules: max trades, daily target, daily loss. Shows FTMO's
   own limits and how much room is left, like FTMO's account page.
-* When a rule says the day is done, it tells the helper to block NEW trades
-  until the next FTMO day (00:00 Prague). Trades that were already open are
-  never touched.
+* When a rule says the day is done, the helper warns you about any NEW
+  trade until the next FTMO day (00:00 Prague). Only if you switch on
+  block_new_trades does it close such a trade in its first seconds.
+  Trades that were already open are never touched.
 * It never closes MT5 or any other app, and never opens browser tabs by itself.
 
 Rules live in blocker/rules.json. Edits take effect at the next day start.
@@ -48,7 +49,9 @@ DEFAULT_CONFIG = {
     "check_every_seconds": 1,
     # Where MT5 keeps "Common\\Files". Empty = the standard Windows location.
     "mt5_common_files": "",
-    "block_new_trades": True,  # false: only show on the dashboard, never close a trade
+    # true: a NEW trade after the day is done is closed in its first seconds.
+    # false (default): the helper only warns you. Open trades are never touched.
+    "block_new_trades": False,
     "allowed_origins": [],
 }
 
@@ -125,10 +128,10 @@ class Guard:
             was = bool(acct and acct["done"])
             n_blocked = len(acct["blocked"]) if acct else 0
             out = daylock.evaluate(self.day, feed, now)
-            self.block = out["block"] if self.cfg.get("block_new_trades", True) else []
+            self.block = out["block"]
             if len(self.day["accounts"][login]["blocked"]) > n_blocked:
                 log(f"new trade after the day ended: {', '.join(out['block'])}"
-                    + ("" if self.block else " (blocking is off, left open)"))
+                    + ("" if self.cfg.get("block_new_trades") else " (warning only, left open)"))
             self.feed_at = now
             write_json(DAY_PATH, self.day)
             acct = self.day["accounts"][login]
@@ -187,7 +190,7 @@ class Guard:
             return {
                 "done": bool(acct.get("done")),
                 "block": self.block,
-                "block_on": bool(self.cfg.get("block_new_trades", True)),
+                "block_on": bool(self.cfg.get("block_new_trades", False)),
                 "reason": daylock.HEADLINE.get(acct.get("done_kind"), ""),
                 "day_start": int(self.day["day_start"]),
                 "login": self.day.get("login") or "",
@@ -198,7 +201,7 @@ class Guard:
         with self.lock:
             out = daylock.public(self.day, load_json(RULES_PATH, {}))
             out["helper_connected"] = time.time() - self.feed_at < 15
-            out["block_on"] = bool(self.cfg.get("block_new_trades", True))
+            out["block_on"] = bool(self.cfg.get("block_new_trades", False))
             out["discipline"] = daylock.discipline(
                 self.journal["trades"].values(), self.day.get("login"),
                 self.day["rules"]["max_trades_per_day"], self.day["day"])

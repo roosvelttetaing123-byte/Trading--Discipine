@@ -7,14 +7,15 @@
 //|    deals to Common\Files\TradingDiscipline\feed.json             |
 //|  * writes the last 90 days of deals to history.json (trade log)  |
 //|  * reads the guard's command.json. When your day is done (max    |
-//|    trades, target or daily loss) it blocks NEW trades:           |
-//|      - a trade opened after that is closed in its first seconds, |
-//|        like a rejected order                                     |
-//|      - pending orders are deleted                                |
+//|    trades, target or daily loss) and you open a NEW trade:       |
+//|      - default: one pop-up warning, nothing is closed            |
+//|      - only if "block_new_trades" is on in the guard's config:   |
+//|        the new trade is closed in its first seconds and pending  |
+//|        orders are deleted                                        |
 //|    Trades that were already open are NEVER touched.              |
 //| It never opens trades and never writes on your chart.            |
-//| Attach it to ONE chart and leave it. Needs "Algo Trading" on to  |
-//| block new trades. Without it, the guard still shows your rules.  |
+//| Attach it to ONE chart and leave it. Blocking also needs         |
+//| "Algo Trading" on. Without it, the guard still shows your rules. |
 //+------------------------------------------------------------------+
 #property copyright "Trading Discipline"
 #property version   "2.00"
@@ -23,7 +24,7 @@
 
 input int InpSlippagePoints = 50;   // max slippage when closing (points)
 input int InpHistoryDays    = 90;   // days of closed trades sent to the trade log
-input bool InpBlockNewTrades = true; // when the day is done, close a NEW trade in its first seconds
+input bool InpBlockNewTrades = true; // allow closing a NEW trade when the guard has blocking switched on
 input int  InpBlockSeconds   = 15;   // only a trade younger than this can be blocked
 
 const string DIR      = "TradingDiscipline";
@@ -233,31 +234,33 @@ void Obey()
    if(StringFind(cmd, "\"login\":\"" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "\"") < 0) return;
    long dayStart = JsonLong(cmd, "day_start");
    if(dayStart > 0 && (long)TimeGMT() - dayStart >= 86400) return;   // yesterday's
-   if(!InpBlockNewTrades || StringFind(cmd, "\"block_on\":false") >= 0) return;
+   bool blockOn = InpBlockNewTrades && StringFind(cmd, "\"block_on\":true") >= 0;
 
-   // Day is done: no new trades. Pending orders would open new trades.
-   for(int i = OrdersTotal() - 1; i >= 0; i--)
-     {
-      ulong ticket = OrderGetTicket(i);
-      if(ticket != 0 && trade.OrderDelete(ticket))
-         Print("Trading Discipline: pending order deleted. Your day is done.");
-     }
+   // Day is done: pending orders would open new trades.
+   if(blockOn)
+      for(int i = OrdersTotal() - 1; i >= 0; i--)
+        {
+         ulong ticket = OrderGetTicket(i);
+         if(ticket != 0 && trade.OrderDelete(ticket))
+            Print("Trading Discipline: pending order deleted. Your day is done.");
+        }
    // Only trades the guard lists AND that are brand new. Never an older trade.
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0) continue;
       long id = PositionGetInteger(POSITION_IDENTIFIER);
-      if(!InList(cmd, "block", id)) continue;
+      if(!InList(cmd, "block", id) || AlreadyBlocked(id)) continue;
       long age = (long)(TimeTradeServer() - (datetime)PositionGetInteger(POSITION_TIME));
       if(age > InpBlockSeconds) continue;
-      if(trade.PositionClose(ticket) && !AlreadyBlocked(id))
-        {
-         int n = ArraySize(blockedIds);
-         ArrayResize(blockedIds, n + 1);
-         blockedIds[n] = id;
+      if(blockOn && !trade.PositionClose(ticket)) continue;
+      int n = ArraySize(blockedIds);
+      ArrayResize(blockedIds, n + 1);
+      blockedIds[n] = id;
+      if(blockOn)
          Alert("Trading Discipline: your day is done, so this new trade was closed. Your other trades are not touched.");
-        }
+      else
+         Alert("Trading Discipline: your day is done. This is a new trade after your limit. Nothing was closed. Your choice.");
      }
   }
 

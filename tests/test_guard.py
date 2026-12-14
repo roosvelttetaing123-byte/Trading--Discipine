@@ -222,6 +222,7 @@ class GuardServer(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_helper_command(self):
+        self.g.cfg["block_new_trades"] = True
         self.g.apply_feed(feed(10000, deals=[deal(1, "in"), deal(1, "out"), deal(2, "in"), deal(2, "out")]), T0)
         self.g.apply_feed(feed(10000, positions=[3], deals=[deal(3, "in", T0 + 9)]), T0 + 10)
         cmd = self.g.helper_command()
@@ -229,13 +230,13 @@ class GuardServer(unittest.TestCase):
         self.assertEqual(cmd["block"], ["3"])
         self.assertEqual(cmd["login"], "1")
 
-    def test_blocking_can_be_turned_off(self):
-        self.g.cfg["block_new_trades"] = False
+    def test_warning_only_by_default(self):
+        self.assertFalse(guard.load_config()["block_new_trades"])
         self.g.apply_feed(feed(10000, deals=[deal(1, "in"), deal(2, "in")]), T0)
         self.g.apply_feed(feed(10000, positions=[3], deals=[deal(3, "in", T0 + 9)]), T0 + 10)
         cmd = self.g.helper_command()
-        self.assertEqual(cmd["block"], [])
-        self.assertFalse(cmd["block_on"])
+        self.assertEqual(cmd["block"], ["3"])   # the helper warns about it once
+        self.assertFalse(cmd["block_on"])       # and closes nothing
 
     def test_loop_writes_command_and_never_closes_apps(self):
         loop = guard.Loop(self.g, self.cfg)

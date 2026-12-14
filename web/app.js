@@ -46,9 +46,8 @@
       ? `<section class="status stop">
           <h1>${esc(a.headline)}</h1>
           <p>${esc(a.done_reason)} ${a.profit > 0 ? 'Good day. Now keep the profit.' : 'Stopping here is discipline. Tomorrow is a new day.'}</p>
-          <p>No new trades until <b>${nextDay}</b>.${a.open ? ` Your ${a.open === 1 ? 'open trade is' : `${a.open} open trades are`} not touched. You manage ${a.open === 1 ? 'it' : 'them'}.` : ''}</p>
-          ${a.blocked ? `<p class="small">${a.blocked} new trade${a.blocked === 1 ? ' was' : 's were'} blocked today.</p>` : ''}
-          ${st.block_on ? '' : '<p class="small warn">Blocking is off in config.json, so new trades are only shown, not blocked.</p>'}
+          <p>${st.block_on ? 'New trades are blocked' : 'No more trades today'} until <b>${nextDay}</b>.${a.open ? ` Your ${a.open === 1 ? 'open trade is' : `${a.open} open trades are`} not touched. You manage ${a.open === 1 ? 'it' : 'them'}.` : ''}</p>
+          ${a.blocked ? `<p class="small">${a.blocked} trade${a.blocked === 1 ? '' : 's'} after your limit today${st.block_on ? ' (closed right away)' : ''}.</p>` : ''}
         </section>`
       : `<section class="status go">
           <h1>You can trade</h1>
@@ -135,7 +134,10 @@
       </section>
       <section class="card"><h2>How it works</h2>
         <p>When you reach your max trades, your target or your daily loss, the day is done.</p>
-        <p>After that, a <b>new</b> trade is closed in its first seconds, and pending orders are deleted. Trades that were already open are <b>never</b> touched.</p>
+        ${st.block_on
+          ? '<p>After that, a <b>new</b> trade is closed in its first seconds, and pending orders are deleted.</p>'
+          : '<p>After that, if you open a <b>new</b> trade, MT5 shows one warning. Nothing is closed. (Strict mode, which closes a new trade in its first seconds, is off. Turn it on in <b>blocker/config.json</b> only if you want it.)</p>'}
+        <p>Trades that were already open are <b>never</b> touched.</p>
         <p>The app never closes MT5 and never opens browser tabs. The day starts at 00:00 FTMO time (Prague), the same as FTMO.</p>
       </section>`;
   }
