@@ -1,6 +1,6 @@
 // Offline cache for the app shell. API calls to the desktop blocker are never cached.
-const CACHE = 'td-v3';
-const FILES = ['./', 'index.html', 'styles.css', 'logic.js', 'app.js', 'manifest.webmanifest', 'icon.svg'];
+const CACHE = 'td-v4';
+const FILES = ['./', 'index.html', 'styles.css', 'logic.js', 'journal-ui.js', 'app.js', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)));
