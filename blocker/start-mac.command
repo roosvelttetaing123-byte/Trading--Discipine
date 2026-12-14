@@ -1,4 +1,4 @@
 #!/bin/bash
-# Double-click to start the Trading Discipline blocker (macOS).
+# Double-click to start the Trading Discipline guard (macOS).
 cd "$(dirname "$0")"
-python3 guard.py "$@"
+python3 guard.py --open "$@"

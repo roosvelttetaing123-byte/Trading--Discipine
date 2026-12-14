@@ -2,7 +2,7 @@
 REM Runs the Trading Discipline guard silently in the background, always.
 REM * starts within a minute of logging in to Windows
 REM * restarts within a minute if it is closed or crashes
-REM * opens the dashboard by itself when you start MT5
+REM * never closes MT5 and never opens browser tabs
 REM Double-click once. To remove: uninstall-autostart-windows.bat
 setlocal
 set "GUARD=%~dp0guard.py"
@@ -19,5 +19,5 @@ REM Optional extra: start right at logon. Needs admin; without it the task above
 REM still starts the guard within a minute of logging in.
 schtasks /Create /F /TN "TradingDisciplineGuardLogon" /SC ONLOGON /TR "%RUN%" >nul 2>&1
 schtasks /Run /TN "TradingDisciplineGuard" >nul
-echo Installed. The guard now runs in the background and opens with MT5.
+echo Installed. The guard now runs in the background. Open http://127.0.0.1:8765 to see your day.
 pause

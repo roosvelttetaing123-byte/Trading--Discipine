@@ -1,4 +1,4 @@
-/* Trade log, stats and weekly review. Data comes from the desktop guard,
+/* Trade log and stats. Notes are optional. Data comes from the desktop guard,
  * which logs every closed MT5 trade on its own. window.TDJ */
 (function () {
   'use strict';
@@ -10,7 +10,7 @@
   let api = '';
   let data = null;      // last /api/journal answer
   let error = '';
-  let filter = 'todo';  // todo | all
+  let filter = 'all';   // all | edit:<id>
   let onChange = () => {};
 
   async function load() {
@@ -43,6 +43,10 @@
       <div class="small">${when(t.closed)} · ${esc(t.session)}${t.risk > 0 ? ` · risked ${t.risk.toFixed(2)}` : ' · <span class="warn">no stop loss</span>'}</div>`;
     const shot = t.shot ? `<a href="${api}/api/journal/shot/${encodeURIComponent(t.shot)}" target="_blank"><img class="shot" src="${api}/api/journal/shot/${encodeURIComponent(t.shot)}" alt="screenshot"></a>` : '';
     const link = t.link ? `<a href="${esc(t.link)}" target="_blank" rel="noopener">chart</a>` : '';
+    if (!t.tagged && filter !== 'edit:' + t.id) {
+      return `<div class="trade closed">${head}
+        <div class="row small">${link} <button class="link j-edit" data-id="${esc(t.id)}">add notes</button></div>${shot}</div>`;
+    }
     if (t.tagged && filter !== 'edit:' + t.id) {
       return `<div class="trade closed">${head}
         <div>Trade type: <b>${esc(t.setup)}</b>${t.mistakes.length ? ` · <span class="warn">${t.mistakes.map(esc).join(', ')}</span>` : ' · no mistakes'}</div>
@@ -52,8 +56,7 @@
     const setups = data.setups.map((s) => `<option ${s === t.setup ? 'selected' : ''}>${esc(s)}</option>`).join('');
     const mistakes = data.mistakes.map((m) => `<label class="check"><input type="checkbox" name="mistakes" value="${esc(m)}" ${t.mistakes.includes(m) ? 'checked' : ''}> ${esc(m)}</label>`).join('');
     return `<form class="trade open j-tag" data-id="${esc(t.id)}">${head}
-      ${t.must_tag ? '<p class="small warn">Choose the trade type and click Save. Then MT5 opens again.</p>' : ''}
-      <label class="field"><span><b>Trade type</b> (must choose)</span>
+      <label class="field"><span><b>Trade type</b></span>
         <select name="setup"><option value="">Choose…</option>${setups}<option value="__new">+ Add a new trade type…</option></select></label>
       <label class="field j-newsetup" hidden><span>Name of the new trade type</span><input name="newsetup" maxlength="60"></label>
       <fieldset><legend class="small"><b>Mistakes</b> (optional). Tick what went wrong. Tick nothing if you followed your plan.</legend>${mistakes}</fieldset>
@@ -114,17 +117,10 @@
 
   function logHTML() {
     if (!data) return `<section class="card"><h2>My trades</h2><p>${esc(error || 'Loading…')}</p></section>`;
-    const todo = data.trades.filter((t) => !t.tagged);
-    const list = (filter === 'all' || filter.startsWith('edit:') ? data.trades.slice(0, 60) : todo.slice(0, 30));
     return `
       <section class="card">
-        <h2>My trades <span class="small muted">MT5 adds them by itself</span></h2>
-        <div class="row small">
-          <button class="link j-filter ${filter === 'todo' ? 'active' : ''}" data-f="todo">Need notes (${todo.length})</button>
-          <button class="link j-filter ${filter !== 'todo' ? 'active' : ''}" data-f="all">All (${data.total})</button>
-        </div>
-        ${data.untagged ? `<p class="warn">MT5 is closed until you save notes for ${data.untagged === 1 ? 'your last trade' : `your last ${data.untagged} trades`}.</p>` : ''}
-        ${list.map(tradeCard).join('') || '<p>All trades have notes. 👍</p>'}
+        <h2>My trades <span class="small muted">MT5 adds them by itself. Notes are optional.</span></h2>
+        ${data.trades.slice(0, 60).map(tradeCard).join('') || '<p>No closed trades yet.</p>'}
       </section>
       <section class="card"><h2>What makes you money</h2>${statsHTML(data.stats)}</section>
       <section class="card"><h2>Edit your lists</h2>
@@ -132,44 +128,6 @@
           <label class="field"><span>Trade types (one per line)</span><textarea name="setups" rows="4">${esc(data.setups.join('\n'))}</textarea></label>
           <label class="field"><span>Mistakes (one per line)</span><textarea name="mistakes" rows="5">${esc(data.mistakes.join('\n'))}</textarea></label>
           <button>Save lists</button>
-        </form>
-      </section>`;
-  }
-
-  // ---------- weekly review ----------
-  function reviewHTML() {
-    if (!data) return `<section class="card"><h2>Weekly review</h2><p>${esc(error || 'Loading…')}</p></section>`;
-    const rv = data.review;
-    const st = rv.stats;
-    const o = st.overall;
-    const head = rv.due
-      ? '<p class="warn"><b>New week. MT5 stays closed until you answer the 3 questions below about last week.</b></p>'
-      : '<p class="small">From Saturday you can look back at this week. On Monday, MT5 stays closed until you answer the 3 questions below.</p>';
-    const done = rv.done
-      ? `<div class="verdict"><p><b>Saved.</b> Your goal for this week: “${esc(rv.done.focus)}”</p></div>`
-      : '';
-    const blocked = rv.untagged ? `<p class="warn">First save notes for ${rv.untagged} trade(s) from this week (Journal page).</p>` : '';
-    const v = rv.done || {};
-    return `
-      <section class="card">
-        <h2>Weekly review (week ${esc(rv.week.split('-W')[1])})</h2>
-        ${head}
-        <div class="stats">
-          <div><b>${o.trades}</b><span>trades</span></div>
-          <div><b>${o.win_rate}%</b><span>wins</span></div>
-          <div><b class="${(o.avg_r ?? 0) < 0 ? 'neg' : 'pos'}">${fmtR(o.avg_r)}</b><span>average per trade</span></div>
-          <div><b class="${o.pnl < 0 ? 'neg' : 'pos'}">${money(o.pnl)}</b><span>money</span></div>
-        </div>
-        ${statTable('Trade types this week', st.by_setup)}
-        ${statTable('Mistakes this week', st.by_mistake)}
-      </section>
-      <section class="card">
-        ${done}${blocked}
-        <form class="j-review">
-          <label class="field"><span>1. What went well this week?</span><textarea name="worked" rows="2" required>${esc(v.worked)}</textarea></label>
-          <label class="field"><span>2. What was your biggest mistake? Why did it happen?</span><textarea name="mistake" rows="2" required>${esc(v.mistake)}</textarea></label>
-          <label class="field"><span>3. What one thing will you do better next week? (You will see it on the Today page all week.)</span><textarea name="focus" rows="2" required>${esc(v.focus)}</textarea></label>
-          <button ${rv.untagged ? 'disabled' : ''}>${rv.done ? 'Update review' : 'Save review'}</button>
         </form>
       </section>`;
   }
@@ -185,7 +143,7 @@
   function bind(toast) {
     document.addEventListener('submit', async (e) => {
       const form = e.target;
-      if (!form.matches('.j-tag, .j-review, .j-lists')) return;
+      if (!form.matches('.j-tag, .j-lists')) return;
       e.preventDefault();
       const f = new FormData(form);
       try {
@@ -199,9 +157,6 @@
           if (file) await uploadShot(form.dataset.id, file, toast);
           if (filter.startsWith('edit:')) filter = 'all';
           toast('Saved.');
-        } else if (form.matches('.j-review')) {
-          await post('/api/journal/review', JSON.stringify({ worked: f.get('worked'), mistake: f.get('mistake'), focus: f.get('focus') }));
-          toast('Saved. Have a good week.');
         } else {
           const lines = (k) => String(f.get(k) || '').split('\n').map((x) => x.trim()).filter(Boolean);
           await post('/api/journal/lists', JSON.stringify({ setups: lines('setups'), mistakes: lines('mistakes') }));
@@ -215,7 +170,6 @@
       }
     });
     document.addEventListener('click', (e) => {
-      if (e.target.matches('.j-filter')) { filter = e.target.dataset.f; onChange(); }
       if (e.target.matches('.j-edit')) { filter = 'edit:' + e.target.dataset.id; onChange(); }
     });
     document.addEventListener('paste', (e) => {
@@ -232,7 +186,6 @@
     init(opts) { api = opts.api; onChange = opts.onChange; bind(opts.toast); },
     load,
     logHTML,
-    reviewHTML,
     get data() { return data; },
   };
 })();

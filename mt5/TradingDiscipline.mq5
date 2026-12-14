@@ -4,41 +4,47 @@
 //|                                                                  |
 //| Every second it:                                                 |
 //|  * reports balance, equity, open positions and the last 36h of   |
-//|    deals to Common\Files\TradingDiscipline\feed.json             |
-//|  * writes the last 90 days of deals to history.json (trade log)  |
-//|  * reads the guard's command.json and obeys it:                  |
-//|  (only with InpAutoClose = true; it is off by default and then  |
-//|   it never closes a trade, it only shows a warning)              |
-//|      locked       -> close every position, delete every order    |
-//|      max_reached  -> close any position the guard didn't keep    |
-//|                      (your trade over the daily max) and delete  |
-//|                      pending orders                              |
-//|      close        -> close these positions (no stop loss, or     |
-//|                      more than your max risk at the stop)        |
-//| It never opens trades. Attach it to ONE chart and leave it.      |
-//| Needs "Algo Trading" switched on so it can close trades.         |
+//|    deals to Common\Files\TradingDiscipline\feed_<login>.json     |
+//|  * writes the last 90 days of deals to history_<login>.json       |
+//|  * reads the guard's command_<login>.json. When your day is done (max    |
+//|    trades, target or daily loss) and you open a NEW trade:       |
+//|      - default: one pop-up warning, nothing is closed            |
+//|      - only if "block_new_trades" is on in the guard's config:   |
+//|        the new trade is closed in its first seconds and pending  |
+//|        orders are deleted                                        |
+//|    Trades that were already open are NEVER touched.              |
+//| It never opens trades and never writes on your chart.            |
+//| Attach it to ONE chart and leave it. Blocking also needs         |
+//| "Algo Trading" on. Without it, the guard still shows your rules. |
 //+------------------------------------------------------------------+
 #property copyright "Trading Discipline"
-#property version   "1.10"
+#property version   "2.10"
 
 #include <Trade\Trade.mqh>
 
 input int InpSlippagePoints = 50;   // max slippage when closing (points)
 input int InpHistoryDays    = 90;   // days of closed trades sent to the trade log
-input bool InpAutoClose     = false; // close trades by itself (off: it only warns, never touches a trade)
+input bool InpBlockNewTrades = true; // allow closing a NEW trade when the guard has blocking switched on
+input int  InpBlockSeconds   = 15;   // only a trade younger than this can be blocked
 
 const string DIR      = "TradingDiscipline";
-const string FEED     = "TradingDiscipline\\feed.json";
-const string COMMAND  = "TradingDiscipline\\command.json";
-const string HISTORY  = "TradingDiscipline\\history.json";
+// One set of files per account, so several MT5 windows (several accounts)
+// can run at the same time without mixing their numbers.
+string Login()   { return IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)); }
+string FEED()    { return "TradingDiscipline\\feed_" + Login() + ".json"; }
+string COMMAND() { return "TradingDiscipline\\command_" + Login() + ".json"; }
+string HISTORY() { return "TradingDiscipline\\history_" + Login() + ".json"; }
 
 CTrade trade;
 datetime lastWarn = 0;
+long     blockedIds[];
 int      lastDealCount = -1;
+string   lastLogin = "";
 datetime lastHistory = 0;
 
 int OnInit()
   {
+   Comment("");   // older versions wrote on the chart; clear it
    FolderCreate(DIR, FILE_COMMON);
    trade.SetDeviationInPoints(InpSlippagePoints);
    EventSetTimer(1);
@@ -47,7 +53,7 @@ int OnInit()
    return(INIT_SUCCEEDED);
   }
 
-void OnDeinit(const int reason) { EventKillTimer(); }
+void OnDeinit(const int reason) { EventKillTimer(); Comment(""); }
 void OnTimer()                  { Tick(); }
 void OnTrade()                  { Tick(); WriteHistory(true); }
 
@@ -98,7 +104,7 @@ void WriteHistory(const bool force)
    datetime now = TimeTradeServer();
    if(!HistorySelect(now - InpHistoryDays * 86400, now + 3600)) return;
    int total = HistoryDealsTotal();
-   if(!force && total == lastDealCount) return;
+   if(!force && total == lastDealCount && Login() == lastLogin) return;
    long offset = ServerOffset();
    string s = "{\"login\":\"" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "\",\"deals\":[";
    bool first = true;
@@ -113,11 +119,12 @@ void WriteHistory(const bool force)
       s += DealJson(t, offset);
      }
    s += "],\"utc\":" + IntegerToString((long)TimeGMT()) + "}";
-   int h = FileOpen(HISTORY, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON | FILE_SHARE_READ);
+   int h = FileOpen(HISTORY(), FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON | FILE_SHARE_READ);
    if(h == INVALID_HANDLE) return;
    FileWriteString(h, s);
    FileClose(h);
    lastDealCount = total;
+   lastLogin = Login();
   }
 
 //--- server time minus UTC, rounded to 15 minutes
@@ -177,7 +184,7 @@ void WriteFeed()
      }
    s += "],\"utc\":" + IntegerToString((long)TimeGMT()) + "}";
 
-   int h = FileOpen(FEED, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON | FILE_SHARE_READ);
+   int h = FileOpen(FEED(), FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON | FILE_SHARE_READ);
    if(h == INVALID_HANDLE) return;
    FileWriteString(h, s);
    FileClose(h);
@@ -185,7 +192,7 @@ void WriteFeed()
 
 string ReadCommand()
   {
-   int h = FileOpen(COMMAND, FILE_READ | FILE_TXT | FILE_ANSI | FILE_COMMON | FILE_SHARE_READ | FILE_SHARE_WRITE);
+   int h = FileOpen(COMMAND(), FILE_READ | FILE_TXT | FILE_ANSI | FILE_COMMON | FILE_SHARE_READ | FILE_SHARE_WRITE);
    if(h == INVALID_HANDLE) return "";
    string s = "";
    while(!FileIsEnding(h)) s += FileReadString(h);
@@ -214,29 +221,10 @@ bool InList(const string s, const string key, const long id)
    return StringFind(list, "\"" + IntegerToString(id) + "\"") >= 0;
   }
 
-bool Kept(const string s, const long id) { return InList(s, "keep", id); }
-
-//--- no stop loss, or too much at risk: the guard lists them under "close"
-void CloseRuleBreakers(const string cmd)
+bool AlreadyBlocked(const long id)
   {
-   if(!InpAutoClose)
-     {
-      if(StringFind(cmd, "\"close\":[\"") >= 0)
-         Comment("Warning: a trade has no stop loss or risks more than your max per trade.");
-      return;
-     }
-   if(StringFind(cmd, "\"close\":[]") >= 0 || StringFind(cmd, "\"close\":[") < 0) return;
-   for(int i = PositionsTotal() - 1; i >= 0; i--)
-     {
-      ulong ticket = PositionGetTicket(i);
-      if(ticket == 0) continue;
-      long id = PositionGetInteger(POSITION_IDENTIFIER);
-      if(InList(cmd, "close", id) && trade.PositionClose(ticket))
-        {
-         Print("Trading Discipline closed position ", id, " (no stop loss or risk above your max per trade)");
-         Comment("Trade closed: every trade needs a stop loss and may risk at most your max per trade.");
-        }
-     }
+   for(int i = 0; i < ArraySize(blockedIds); i++) if(blockedIds[i] == id) return true;
+   return false;
   }
 
 void Obey()
@@ -244,39 +232,41 @@ void Obey()
    string cmd = ReadCommand();
    if(cmd == "") { Warn("Trading Discipline guard not found. Start it (see README)."); return; }
    long written = JsonLong(cmd, "written");
-   if(written > 0 && (long)TimeGMT() - written > 30)
-      Warn("Trading Discipline guard stopped responding. It restarts within a minute if autostart is installed.");
-   // A lock is obeyed even if the guard went quiet: locks never expire early.
-   bool locked = StringFind(cmd, "\"locked\":true") >= 0;
-   bool maxed  = StringFind(cmd, "\"max_reached\":true") >= 0;
+   if(written <= 0 || (long)TimeGMT() - written > 30)
+     { Warn("Trading Discipline guard stopped responding. It restarts within a minute if autostart is installed."); return; }
+   if(StringFind(cmd, "\"done\":true") < 0) return;
+   // only for the account the guard is talking about
+   if(StringFind(cmd, "\"login\":\"" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "\"") < 0) return;
    long dayStart = JsonLong(cmd, "day_start");
-   if(dayStart > 0 && (long)TimeGMT() - dayStart >= 86400) { locked = false; maxed = false; } // yesterday's
-   else if(written > 0 && (long)TimeGMT() - written <= 30) CloseRuleBreakers(cmd);   // only on a fresh command
-   if(!locked && !maxed) return;
-   if(!InpAutoClose)   // you asked: never close a trade automatically
-     {
-      Comment(locked ? "ENOUGH. Trading is locked until tomorrow. Close your trades yourself."
-                     : "Daily trade limit reached. No new trades today.");
-      return;
-     }
+   if(dayStart > 0 && (long)TimeGMT() - dayStart >= 86400) return;   // yesterday's
+   bool blockOn = InpBlockNewTrades && StringFind(cmd, "\"block_on\":true") >= 0;
 
+   // Day is done: pending orders would open new trades.
+   if(blockOn)
+      for(int i = OrdersTotal() - 1; i >= 0; i--)
+        {
+         ulong ticket = OrderGetTicket(i);
+         if(ticket != 0 && trade.OrderDelete(ticket))
+            Print("Trading Discipline: pending order deleted. Your day is done.");
+        }
+   // Only trades the guard lists AND that are brand new. Never an older trade.
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0) continue;
       long id = PositionGetInteger(POSITION_IDENTIFIER);
-      if(locked || !Kept(cmd, id))
-        {
-         if(trade.PositionClose(ticket))
-            Print("Trading Discipline closed position ", id, locked ? " (day locked)" : " (over your daily trade limit)");
-        }
+      if(!InList(cmd, "block", id) || AlreadyBlocked(id)) continue;
+      long age = (long)(TimeTradeServer() - (datetime)PositionGetInteger(POSITION_TIME));
+      if(age > InpBlockSeconds) continue;
+      if(blockOn && !trade.PositionClose(ticket)) continue;
+      int n = ArraySize(blockedIds);
+      ArrayResize(blockedIds, n + 1);
+      blockedIds[n] = id;
+      if(blockOn)
+         Alert("Trading Discipline: your day is done, so this new trade was closed. Your other trades are not touched.");
+      else
+         Alert("Trading Discipline: your day is done. This is a new trade after your limit. Nothing was closed. Your choice.");
      }
-   for(int i = OrdersTotal() - 1; i >= 0; i--)
-     {
-      ulong ticket = OrderGetTicket(i);
-      if(ticket != 0) trade.OrderDelete(ticket);
-     }
-   if(locked) Comment("ENOUGH. Trading is locked until tomorrow.");
   }
 
 void Warn(const string msg)
@@ -284,6 +274,5 @@ void Warn(const string msg)
    if(TimeLocal() - lastWarn < 60) return;
    lastWarn = TimeLocal();
    Print(msg);
-   Comment(msg);
   }
 //+------------------------------------------------------------------+
