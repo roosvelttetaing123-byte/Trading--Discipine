@@ -34,6 +34,7 @@ What the app **never** does:
 
 The day starts at **00:00 Prague time**, the same as FTMO
 (06:00 in Phnom Penh in winter, 05:00 in summer).
+Each account has its own numbers and its own 2 trades a day. Several MT5 windows can run at once: put the helper on one chart in each.
 Rule changes start the next day, so you can't loosen a rule in a bad moment.
 
 The **Your discipline** card shows on how many past days you kept your max
@@ -46,7 +47,7 @@ trades, and what those days earned compared with the days you didn't.
 3. **MT5 helper:** in MT5, **File → Open Data Folder** → `MQL5\Experts`, copy `mt5\TradingDiscipline.mq5` there. In MetaEditor, open it and press **Compile**. In MT5, drag **TradingDiscipline** onto one chart. Algo Trading is only needed for strict mode.
 4. **Autostart:** double-click `blocker\install-autostart-windows.bat` once. The guard runs quietly in the background and restarts itself within a minute if closed.
 5. Open **http://127.0.0.1:8765** in your browser and bookmark it.
-6. In **Settings**, set your FTMO account size and type (2-Step or 1-Step).
+6. In **Settings → My FTMO accounts**, check each account's size and type (2-Step or 1-Step).
 
 ## Your data
 

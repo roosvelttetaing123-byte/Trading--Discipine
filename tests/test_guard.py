@@ -208,7 +208,8 @@ class GuardServer(unittest.TestCase):
         d = Path(self.tmp.name)
         self.patches = [mock.patch.object(guard, "DAY_PATH", d / "day.json"),
                         mock.patch.object(guard, "JOURNAL_PATH", d / "journal.json"),
-                        mock.patch.object(guard, "RULES_PATH", d / "rules.json")]
+                        mock.patch.object(guard, "RULES_PATH", d / "rules.json"),
+                        mock.patch.object(guard, "ACCOUNTS_PATH", d / "accounts.json")]
         for p in self.patches:
             p.start()
         self.cfg = guard.load_config()
@@ -225,7 +226,7 @@ class GuardServer(unittest.TestCase):
         self.g.cfg["block_new_trades"] = True
         self.g.apply_feed(feed(10000, deals=[deal(1, "in"), deal(1, "out"), deal(2, "in"), deal(2, "out")]), T0)
         self.g.apply_feed(feed(10000, positions=[3], deals=[deal(3, "in", T0 + 9)]), T0 + 10)
-        cmd = self.g.helper_command()
+        cmd = self.g.helper_command("1")
         self.assertTrue(cmd["done"])
         self.assertEqual(cmd["block"], ["3"])
         self.assertEqual(cmd["login"], "1")
@@ -234,7 +235,7 @@ class GuardServer(unittest.TestCase):
         self.assertFalse(guard.load_config()["block_new_trades"])
         self.g.apply_feed(feed(10000, deals=[deal(1, "in"), deal(2, "in")]), T0)
         self.g.apply_feed(feed(10000, positions=[3], deals=[deal(3, "in", T0 + 9)]), T0 + 10)
-        cmd = self.g.helper_command()
+        cmd = self.g.helper_command("1")
         self.assertEqual(cmd["block"], ["3"])   # the helper warns about it once
         self.assertFalse(cmd["block_on"])       # and closes nothing
 
@@ -242,10 +243,33 @@ class GuardServer(unittest.TestCase):
         loop = guard.Loop(self.g, self.cfg)
         self.assertFalse(hasattr(guard, "kill"))
         self.assertFalse(hasattr(guard, "close_apps"))
+        self.g.apply_feed(feed(10000), T0)
         with mock.patch("webbrowser.open") as web:
             loop.tick(T0)
         web.assert_not_called()
-        self.assertTrue((loop.dir / "command.json").exists())
+        self.assertTrue((loop.dir / "command_1.json").exists())
+
+    def test_two_mt5_windows_at_once(self):
+        """Two accounts open at the same time: each has its own files and numbers."""
+        import json
+        import time as _t
+        loop = guard.Loop(self.g, self.cfg)
+        loop.dir.mkdir(parents=True, exist_ok=True)
+        now = _t.time()
+        self.g.day = fresh(now=now)
+        two = [deal(1, "in", now), deal(2, "in", now)]
+        (loop.dir / "feed_111.json").write_text(json.dumps(feed(10000, equity=9950, deals=two, login="111")))
+        (loop.dir / "feed_222.json").write_text(json.dumps(feed(100000, equity=100500, login="222")))
+        loop.tick(now)
+        cmd1 = json.loads((loop.dir / "command_111.json").read_text())
+        cmd2 = json.loads((loop.dir / "command_222.json").read_text())
+        self.assertTrue(cmd1["done"])        # 2 trades on account 111
+        self.assertFalse(cmd2["done"])       # account 222 is not touched by that
+        a = self.g.snapshot("222")
+        self.assertEqual((a["account"]["login"], a["account"]["size"], a["account"]["profit"]), ("222", 100000, 500))
+        self.assertEqual(self.g.snapshot("111")["account"]["size"], 10000)
+        self.assertEqual({x["login"] for x in a["accounts"]}, {"111", "222"})
+        self.assertTrue(all(x["connected"] for x in a["accounts"]))
 
     def test_api(self):
         srv = guard.Server(("127.0.0.1", 0), guard.make_handler(self.g, self.cfg))
@@ -258,6 +282,11 @@ class GuardServer(unittest.TestCase):
             req = urllib.request.Request(base + "/api/rules", data=b'{"max_trades_per_day": 3}', method="POST")
             s = json.loads(urllib.request.urlopen(req).read())
             self.assertEqual(s["tomorrow_rules"]["max_trades_per_day"], 3)
+            self.g.apply_feed(feed(100000, login="7"), T0)
+            req = urllib.request.Request(base + "/api/account", data=b'{"login": "7", "size": 50000, "daily_pct": 3}', method="POST")
+            s = json.loads(urllib.request.urlopen(req).read())
+            self.assertEqual((s["account"]["size"], s["account"]["daily_pct"]), (50000, 3.0))
+            self.assertEqual(s["account"]["ftmo"][0]["floor"], 100000 - 1500)
             with self.assertRaises(urllib.error.HTTPError):
                 urllib.request.urlopen(urllib.request.Request(base + "/api/unlock", data=b"{}", method="POST"))
             with self.assertRaises(urllib.error.HTTPError):

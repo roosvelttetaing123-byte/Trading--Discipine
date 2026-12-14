@@ -208,9 +208,9 @@ def evaluate(state, feed, now_ts):
             acct["trades"].append(pid)
 
     pnl_pct = (equity - start) / start * 100 if start > 0 else 0.0
-    n = len(acct["trades"])
+    n = len(acct["trades"])  # each account has its own max trades
     if n >= r["max_trades_per_day"]:
-        _done(acct, "trades", f"You took {n} of {r['max_trades_per_day']} trades.", now_ts)
+        _done(acct, "trades", f"You took {n} of {r['max_trades_per_day']} trades on this account.", now_ts)
     elif pnl_pct >= r["daily_target_pct"] - 1e-9:
         _done(acct, "target", f"+{pnl_pct:.2f}% today. Your target is +{r['daily_target_pct']:g}%.", now_ts)
     elif pnl_pct <= -r["max_daily_loss_pct"] + 1e-9:
@@ -218,7 +218,25 @@ def evaluate(state, feed, now_ts):
     return {"block": block}
 
 
-def account_view(state, login=None):
+def clean_account_info(raw):
+    """Per-account FTMO facts you set in Settings: {login: {size, daily_pct, max_pct}}.
+    They are facts about the account, not your rules, so they apply right away."""
+    out = {}
+    for login, v in (raw or {}).items():
+        if not isinstance(v, dict):
+            continue
+        try:
+            size = int(float(v.get("size") or 0))
+            daily = float(v.get("daily_pct") or DEFAULT_RULES["ftmo_daily_loss_pct"])
+            mx = float(v.get("max_pct") or DEFAULT_RULES["ftmo_max_loss_pct"])
+        except (TypeError, ValueError):
+            continue
+        out[str(login)[:20]] = {"size": min(max(size, 0), 10_000_000),
+                                "daily_pct": min(max(daily, 1.0), 10.0), "max_pct": min(max(mx, 1.0), 20.0)}
+    return out
+
+
+def account_view(state, login=None, info=None):
     """Numbers for the dashboard, like FTMO's account page."""
     r = state["rules"]
     login = login or state.get("login")
@@ -227,18 +245,23 @@ def account_view(state, login=None):
         return None
     start = acct["start"] if acct["start"] > 0 else acct["balance"]
     eq = acct["equity"]
-    size = r["account_size"] or guess_size(start)
+    mine = (info or {}).get(login, {})
+    size = mine.get("size") or r["account_size"] or guess_size(start)
+    daily_pct = mine.get("daily_pct", r["ftmo_daily_loss_pct"])
+    max_pct = mine.get("max_pct", r["ftmo_max_loss_pct"])
     profit = eq - start
     target_money = start * r["daily_target_pct"] / 100
     my_floor = start - start * r["max_daily_loss_pct"] / 100
-    ftmo_daily_floor = start - size * r["ftmo_daily_loss_pct"] / 100
-    ftmo_max_floor = size - size * r["ftmo_max_loss_pct"] / 100
+    ftmo_daily_floor = start - size * daily_pct / 100
+    ftmo_max_floor = size - size * max_pct / 100
     n = len(acct["trades"])
     rnd = lambda v: round(v, 2)  # noqa: E731
     return {
         "login": login,
         "size": size,
-        "size_guessed": not r["account_size"],
+        "size_guessed": not (mine.get("size") or r["account_size"]),
+        "daily_pct": daily_pct,
+        "max_pct": max_pct,
         "start": rnd(start),
         "balance": rnd(acct["balance"]),
         "equity": rnd(eq),
@@ -253,7 +276,7 @@ def account_view(state, login=None):
         "done_at": acct["done_at"],
         "blocked": len(acct["blocked"]),
         "objectives": [
-            {"key": "trades", "label": f"Max {r['max_trades_per_day']} trades",
+            {"key": "trades", "label": f"Max {r['max_trades_per_day']} trades on this account",
              "value": f"{n} of {r['max_trades_per_day']}", "ok": not acct["blocked"],  # kept unless you tried one more
              "left": max(0, r["max_trades_per_day"] - n)},
             {"key": "target", "label": f"Daily target +{r['daily_target_pct']:g}% (+{target_money:,.0f})",
@@ -263,22 +286,25 @@ def account_view(state, login=None):
              "value": rnd(profit), "ok": eq > my_floor + 1e-9, "left": rnd(eq - my_floor)},
         ],
         "ftmo": [
-            {"key": "ftmo_daily", "label": f"FTMO daily loss -{size * r['ftmo_daily_loss_pct'] / 100:,.0f}",
+            {"key": "ftmo_daily", "label": f"FTMO daily loss -{size * daily_pct / 100:,.0f}",
              "floor": rnd(ftmo_daily_floor), "left": rnd(eq - ftmo_daily_floor), "ok": eq > ftmo_daily_floor},
-            {"key": "ftmo_max", "label": f"FTMO max loss -{size * r['ftmo_max_loss_pct'] / 100:,.0f}",
+            {"key": "ftmo_max", "label": f"FTMO max loss -{size * max_pct / 100:,.0f}",
              "floor": rnd(ftmo_max_floor), "left": rnd(eq - ftmo_max_floor), "ok": eq > ftmo_max_floor},
         ],
     }
 
 
-def public(state, rules_on_disk=None):
-    """What the dashboard shows."""
+def public(state, rules_on_disk=None, login=None, info=None):
+    """What the dashboard shows: one account in full, plus a short line for
+    every account seen today so you can switch."""
     out = {
         "day": state["day"],
         "day_start": state["day_start"],
         "next_start": state["next_start"],
         "rules": state["rules"],
-        "account": account_view(state),
+        "account": account_view(state, login if login in state["accounts"] else None, info),
+        "accounts": [{"login": lg, "done": a["done"], "profit": round(a["equity"] - a["start"], 2),
+                      "trades": len(a["trades"])} for lg, a in state["accounts"].items()],
     }
     if rules_on_disk is not None:
         nxt = clean_rules(rules_on_disk)

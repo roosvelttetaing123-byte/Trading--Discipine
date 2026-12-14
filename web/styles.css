@@ -95,3 +95,9 @@ fieldset { border: 1px solid var(--line); border-radius: 10px; margin: .5rem 0; 
 .tbl td, .tbl th { padding: .45rem .3rem; border-bottom: 1px solid var(--line); text-align: left; }
 .verdict { padding: .7rem; border-radius: 10px; background: var(--panel2); }
 h3 { margin: 1rem 0 .3rem; font-size: .95rem; }
+
+/* account switch */
+.accts { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.acct-btn { display: flex; align-items: center; gap: .4rem; background: var(--panel); border: 1px solid var(--line); color: var(--muted); font-weight: 500; padding: .5rem .8rem; border-radius: 10px; }
+.acct-btn.on { color: var(--text); border-color: var(--blue); background: #12203a; }
+.acct-btn small { font-size: .8rem; }

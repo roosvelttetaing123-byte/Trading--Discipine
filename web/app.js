@@ -8,6 +8,7 @@
 
   let st = null;        // last /api/status answer
   let error = '';
+  let chosen = localStorage.getItem('td.account') || '';  // account shown on Today
 
   // ---------- formatting ----------
   const usd = (n, sign = false) => {
@@ -39,6 +40,7 @@
     if (!a) {
       return `<section class="status go"><h1>Waiting for MT5</h1>
         <p>Open MT5 and put <b>TradingDiscipline</b> on one chart. Your numbers show here after that.</p>
+        <p class="small">Several accounts? Put it on one chart in each MT5 window. Each account gets its own numbers and its own ${r.max_trades_per_day} trades.</p>
         <p class="small">Your rules today: max ${r.max_trades_per_day} trades, target +${r.daily_target_pct}%, daily loss −${r.max_daily_loss_pct}%.</p></section>`;
     }
     const nextDay = time(st.next_start);
@@ -73,10 +75,17 @@
       [fm.label, `${usd(Math.max(0, fm.left))} left`, fm.ok, ''],
     ].map(([label, value, ok, b]) => `<tr><td>${esc(label)}${b}</td><td class="num">${value}</td><td class="r">${tick(ok)}</td></tr>`).join('');
 
+    const switcher = st.accounts.length > 1 ? `<div class="accts">${st.accounts.map((x) => `
+        <button class="acct-btn ${x.login === a.login ? 'on' : ''}" data-login="${esc(x.login)}">
+          <span class="dot ${x.connected ? 'on' : ''}"></span> ${esc(x.login)}
+          <small class="${x.profit < 0 ? 'neg' : x.profit > 0 ? 'pos' : ''}">${usd(x.profit, true)}</small>
+          ${x.done ? '<small class="muted">· done</small>' : `<small class="muted">· ${x.trades}/${r.max_trades_per_day}</small>`}
+        </button>`).join('')}</div>` : '';
     return `
+      ${switcher}
       <section class="card acct">
         <div><div class="name">Account ${esc(a.login)}</div>
-          <div class="small">FTMO ${usd(a.size).replace('.00', '')}${a.size_guessed ? ' (guessed, set it in Settings)' : ''} · day started at ${time(st.day_start)}</div></div>
+          <div class="small">FTMO ${usd(a.size).replace('.00', '')}${a.size_guessed ? ' (guessed, set it in Settings)' : ''} · ${Number(a.daily_pct) === 3 ? '1-Step' : '2-Step'} · day started at ${time(st.day_start)}</div></div>
         <span class="pill ${a.done ? 'stop' : 'go'}">${a.done ? 'Done for today' : 'Can trade'}</span>
       </section>
       ${status}
@@ -109,36 +118,47 @@
   }
 
   // ---------- Settings ----------
+  function accountRow(x) {
+    const info = (st.account_info || {})[x.login] || {};
+    const oneStep = Number(info.daily_pct) === 3;
+    return `<form class="acct-form row" data-login="${esc(x.login)}">
+        <b style="min-width:8rem">${esc(x.login)}</b>
+        <label class="row small">Size $ <input type="number" name="size" min="0" step="1000" value="${info.size || ''}" placeholder="guess" style="width:8rem"></label>
+        <select name="type">
+          <option value="2" ${oneStep ? '' : 'selected'}>2-Step (daily 5%, max 10%)</option>
+          <option value="1" ${oneStep ? 'selected' : ''}>1-Step (daily 3%, max 10%)</option>
+        </select>
+        <button>Save</button>
+      </form>`;
+  }
+
   function settings() {
     if (!st) return today();
     const r = st.tomorrow_rules || st.rules;
-    const oneStep = Number(r.ftmo_daily_loss_pct) === 3;
     return `
-      <section class="card"><h2>My rules</h2>
+      <section class="card"><h2>My rules <span class="small muted">for each account</span></h2>
         <p class="small">Changes start tomorrow at ${time(st.next_start)}. Today's rules stay the same.</p>
         <form id="rules">
           <div class="grid2">
-            <label class="field"><span>Max trades per day</span><input type="number" name="max_trades_per_day" min="1" max="10" step="1" value="${r.max_trades_per_day}"></label>
+            <label class="field"><span>Max trades per day (each account)</span><input type="number" name="max_trades_per_day" min="1" max="10" step="1" value="${r.max_trades_per_day}"></label>
             <label class="field"><span>Daily target (%)</span><input type="number" name="daily_target_pct" min="0.1" max="20" step="0.1" value="${r.daily_target_pct}"></label>
             <label class="field"><span>My daily loss limit (%)</span><input type="number" name="max_daily_loss_pct" min="0.1" max="10" step="0.1" value="${r.max_daily_loss_pct}"></label>
-            <label class="field"><span>FTMO account size ($, 0 = guess)</span><input type="number" name="account_size" min="0" step="1000" value="${r.account_size}"></label>
-            <label class="field"><span>FTMO account type</span>
-              <select name="ftmo_type">
-                <option value="2" ${oneStep ? '' : 'selected'}>2-Step (daily loss 5%, max loss 10%)</option>
-                <option value="1" ${oneStep ? 'selected' : ''}>1-Step (daily loss 3%, max loss 10%)</option>
-              </select></label>
           </div>
           <button>Save for tomorrow</button>
         </form>
         ${st.tomorrow_rules ? '<p class="small warn">You have saved changes. They start tomorrow.</p>' : ''}
       </section>
+      <section class="card"><h2>My FTMO accounts</h2>
+        <p class="small">Each account shows here after its MT5 window reports once today. Leave size empty and the app guesses it (10k, 25k, 50k, 100k, 200k). Saved right away.</p>
+        ${st.accounts.length ? st.accounts.map(accountRow).join('') : '<p>No account yet. Open MT5 with the helper on a chart.</p>'}
+      </section>
       <section class="card"><h2>How it works</h2>
-        <p>When you reach your max trades, your target or your daily loss, the day is done.</p>
+        <p>Each account has its own numbers and its own ${r.max_trades_per_day} trades a day.</p>
+        <p>When you reach your max trades, your target or your daily loss on an account, that account's day is done.</p>
         ${st.block_on
-          ? '<p>After that, a <b>new</b> trade is closed in its first seconds, and pending orders are deleted.</p>'
-          : '<p>After that, if you open a <b>new</b> trade, MT5 shows one warning. Nothing is closed. (Strict mode, which closes a new trade in its first seconds, is off. Turn it on in <b>blocker/config.json</b> only if you want it.)</p>'}
-        <p>Trades that were already open are <b>never</b> touched.</p>
-        <p>The app never closes MT5 and never opens browser tabs. The day starts at 00:00 FTMO time (Prague), the same as FTMO.</p>
+          ? '<p>After that, a <b>new</b> trade on that account is closed in its first seconds, and pending orders are deleted.</p>'
+          : '<p>After that, if you open a <b>new</b> trade on that account, MT5 shows one warning. Nothing is closed. (Strict mode, which closes a new trade in its first seconds, is off. Turn it on in <b>blocker/config.json</b> only if you want it.)</p>'}
+        <p>Trades that were already open are <b>never</b> touched. The app never closes MT5 and never opens browser tabs. The day starts at 00:00 FTMO time (Prague), the same as FTMO.</p>
       </section>`;
   }
 
@@ -158,9 +178,16 @@
   async function poll() {
     const had = !!st;
     try {
-      const res = await fetch(`${API}/api/status`, { cache: 'no-store' });
+      const res = await fetch(`${API}/api/status?login=${encodeURIComponent(chosen)}`, { cache: 'no-store' });
       st = res.ok ? await res.json() : null;
       error = res.ok ? '' : 'The guard did not answer.';
+      // keep showing the same account, even when two MT5 windows report in turn
+      if (st && st.account && st.account.login !== chosen) {
+        if (!chosen || !st.accounts.some((x) => x.login === chosen)) {
+          chosen = st.account.login;
+          localStorage.setItem('td.account', chosen);
+        }
+      }
     } catch (_) {
       st = null;
       error = 'The guard is not running on this computer.';
@@ -178,17 +205,28 @@
   }
 
   document.addEventListener('submit', async (e) => {
+    if (!e.target.matches('.acct-form')) return;
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const oneStep = f.get('type') === '1';
+    const body = { login: e.target.dataset.login, size: Number(f.get('size') || 0), daily_pct: oneStep ? 3 : 5, max_pct: 10 };
+    try {
+      const res = await fetch(`${API}/api/account`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (!res.ok) throw new Error();
+      toast('Saved.');
+      await poll();
+      render();
+    } catch (_) { toast('Could not save. Is the guard running?'); }
+  });
+
+  document.addEventListener('submit', async (e) => {
     if (e.target.id !== 'rules') return;
     e.preventDefault();
     const f = new FormData(e.target);
-    const oneStep = f.get('ftmo_type') === '1';
     const body = {
       max_trades_per_day: Number(f.get('max_trades_per_day')),
       daily_target_pct: Number(f.get('daily_target_pct')),
       max_daily_loss_pct: Number(f.get('max_daily_loss_pct')),
-      account_size: Number(f.get('account_size')),
-      ftmo_daily_loss_pct: oneStep ? 3 : 5,
-      ftmo_max_loss_pct: 10,
     };
     try {
       const res = await fetch(`${API}/api/rules`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -197,6 +235,14 @@
       render();
       toast('Saved. Starts tomorrow.');
     } catch (_) { toast('Could not save. Is the guard running?'); }
+  });
+
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('.acct-btn');
+    if (!b) return;
+    chosen = b.dataset.login;
+    localStorage.setItem('td.account', chosen);
+    poll();
   });
 
   window.addEventListener('hashchange', () => { if (tab() === 'trades') window.TDJ.load(); render(); });

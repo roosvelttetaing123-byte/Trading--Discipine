@@ -39,6 +39,7 @@ RULES_PATH = HERE / "rules.json"
 DATA_DIR = HERE / "data"
 DAY_PATH = DATA_DIR / "day.json"
 JOURNAL_PATH = DATA_DIR / "journal.json"
+ACCOUNTS_PATH = DATA_DIR / "accounts.json"
 SHOTS_DIR = DATA_DIR / "shots"
 SHOT_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
 MAX_SHOT_BYTES = 6 * 1024 * 1024
@@ -103,8 +104,8 @@ class Guard:
         self.cfg = cfg
         self.lock = threading.Lock()
         self.day = load_json(DAY_PATH)
-        self.feed_at = 0.0          # when we last got a fresh helper report
-        self.block = []
+        self.feed_at = {}           # login -> when we last got a fresh helper report
+        self.block = {}             # login -> brand-new trades after the day ended
         self.journal = journal.fix_store(load_json(JOURNAL_PATH))
         if not JOURNAL_PATH.exists():
             write_json(JOURNAL_PATH, self.journal)
@@ -128,11 +129,11 @@ class Guard:
             was = bool(acct and acct["done"])
             n_blocked = len(acct["blocked"]) if acct else 0
             out = daylock.evaluate(self.day, feed, now)
-            self.block = out["block"]
+            self.block[login] = out["block"]
             if len(self.day["accounts"][login]["blocked"]) > n_blocked:
                 log(f"new trade after the day ended: {', '.join(out['block'])}"
                     + ("" if self.cfg.get("block_new_trades") else " (warning only, left open)"))
-            self.feed_at = now
+            self.feed_at[login] = now
             write_json(DAY_PATH, self.day)
             acct = self.day["accounts"][login]
             if acct["done"] and not was:
@@ -184,28 +185,46 @@ class Guard:
             t["shot"] = name
             write_json(JOURNAL_PATH, self.journal)
 
-    def helper_command(self):
+    def logins(self):
         with self.lock:
-            acct = self.day["accounts"].get(self.day.get("login") or "", {})
+            return list(self.day["accounts"])
+
+    def helper_command(self, login):
+        with self.lock:
+            acct = self.day["accounts"].get(login, {})
             return {
                 "done": bool(acct.get("done")),
-                "block": self.block,
+                "block": self.block.get(login, []),
                 "block_on": bool(self.cfg.get("block_new_trades", False)),
                 "reason": daylock.HEADLINE.get(acct.get("done_kind"), ""),
                 "day_start": int(self.day["day_start"]),
-                "login": self.day.get("login") or "",
+                "login": login,
                 "written": int(time.time()),
             }
 
-    def snapshot(self):
+    def snapshot(self, login=None):
         with self.lock:
-            out = daylock.public(self.day, load_json(RULES_PATH, {}))
-            out["helper_connected"] = time.time() - self.feed_at < 15
+            info = daylock.clean_account_info(load_json(ACCOUNTS_PATH, {}))
+            out = daylock.public(self.day, load_json(RULES_PATH, {}), login, info)
+            out["account_info"] = info
+            now = time.time()
+            for a in out["accounts"]:
+                a["connected"] = now - self.feed_at.get(a["login"], 0) < 15
+            shown = (out["account"] or {}).get("login")
+            out["helper_connected"] = now - self.feed_at.get(shown, 0) < 15
             out["block_on"] = bool(self.cfg.get("block_new_trades", False))
             out["discipline"] = daylock.discipline(
-                self.journal["trades"].values(), self.day.get("login"),
+                self.journal["trades"].values(), shown,
                 self.day["rules"]["max_trades_per_day"], self.day["day"])
         return out
+
+
+def save_account_info(body):
+    """Size and FTMO type of one account. Applies right away (facts, not rules)."""
+    info = daylock.clean_account_info(load_json(ACCOUNTS_PATH, {}))
+    new = daylock.clean_account_info({body.get("login"): body})
+    info.update(new)
+    write_json(ACCOUNTS_PATH, info)
 
 
 def save_rules(body):
@@ -274,7 +293,9 @@ def make_handler(guard, cfg):
 
         def do_GET(self):
             if self.path.startswith("/api/status"):
-                return self._json(200, guard.snapshot())
+                from urllib.parse import parse_qs, urlparse
+                login = (parse_qs(urlparse(self.path).query).get("login") or [None])[0]
+                return self._json(200, guard.snapshot(login))
             if self.path.startswith("/api/journal/shot/"):
                 return self._shot(self.path.rsplit("/", 1)[1].split("?")[0])
             if self.path.startswith("/api/journal"):
@@ -316,6 +337,9 @@ def make_handler(guard, cfg):
                 return self._json(400, {"error": "bad json"})
             if not isinstance(body, dict):
                 return self._json(400, {"error": "bad json"})
+            if self.path.startswith("/api/account"):
+                save_account_info(body)
+                return self._json(200, guard.snapshot(str(body.get("login") or "")))
             if self.path.startswith("/api/rules"):
                 save_rules(body)
                 return self._json(200, guard.snapshot())
@@ -336,55 +360,58 @@ def make_handler(guard, cfg):
 
 
 class Loop:
-    """One pass: read MT5's report and history, write the helper's command.
-    That is all. It never closes an app or opens a browser tab."""
+    """One pass: read every account's MT5 report and history, write each
+    account's command. That is all. It never closes an app or opens a tab.
+    Each MT5 window (account) writes its own files: feed_<login>.json,
+    history_<login>.json, and reads command_<login>.json."""
 
     def __init__(self, guard, cfg):
         self.guard, self.cfg = guard, cfg
         self.dir = mt5_dir(cfg)
-        self.last_feed_mtime = 0.0
-        self.last_history_mtime = 0.0
+        self.mtimes = {}
 
-    def read_feed(self, now):
-        path = self.dir / "feed.json"
-        try:
-            mtime = path.stat().st_mtime
-        except OSError:
-            return
-        if mtime == self.last_feed_mtime or now - mtime > 15:
-            return
-        feed = load_json(path)
-        if not isinstance(feed, dict) or "balance" not in feed or "equity" not in feed:
-            return  # half-written, try again next tick
-        self.last_feed_mtime = mtime
-        try:
-            self.guard.apply_feed(feed, now)
-        except (TypeError, ValueError, KeyError) as e:
-            log(f"bad report from MT5 helper: {e}")
+    def _fresh_files(self, pattern, max_age=None, now=None):
+        for path in sorted(self.dir.glob(pattern)):
+            if path.name.endswith("_0.json"):
+                continue  # MT5 not logged in yet
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                continue
+            if self.mtimes.get(path.name) == mtime or (max_age and now - mtime > max_age):
+                continue
+            yield path, mtime
 
-    def read_history(self):
-        path = self.dir / "history.json"
-        try:
-            mtime = path.stat().st_mtime
-        except OSError:
-            return
-        if mtime == self.last_history_mtime:
-            return
-        history = load_json(path)
-        if not isinstance(history, dict) or not isinstance(history.get("deals"), list):
-            return  # half-written, try again next tick
-        self.last_history_mtime = mtime
-        try:
-            self.guard.apply_history(history)
-        except (TypeError, ValueError, KeyError, AttributeError) as e:
-            log(f"bad trade history from MT5 helper: {e}")
+    def read_feeds(self, now):
+        for path, mtime in self._fresh_files("feed*.json", 15, now):
+            feed = load_json(path)
+            if not isinstance(feed, dict) or "balance" not in feed or "equity" not in feed:
+                continue  # half-written, try again next tick
+            self.mtimes[path.name] = mtime
+            try:
+                self.guard.apply_feed(feed, now)
+            except (TypeError, ValueError, KeyError) as e:
+                log(f"bad report from MT5 helper ({path.name}): {e}")
+
+    def read_histories(self):
+        for path, mtime in self._fresh_files("history*.json"):
+            history = load_json(path)
+            if not isinstance(history, dict) or not isinstance(history.get("deals"), list):
+                continue  # half-written, try again next tick
+            self.mtimes[path.name] = mtime
+            try:
+                self.guard.apply_history(history)
+            except (TypeError, ValueError, KeyError, AttributeError) as e:
+                log(f"bad trade history from MT5 helper ({path.name}): {e}")
 
     def tick(self, now=None):
         now = now or time.time()
         self.guard.roll(now)
-        self.read_feed(now)
-        self.read_history()
-        write_json(self.dir / "command.json", self.guard.helper_command())
+        self.read_feeds(now)
+        self.read_histories()
+        for login in self.guard.logins():
+            write_json(self.dir / f"command_{login}.json", self.guard.helper_command(login))
+
 
 def run(args):
     cfg = load_config()

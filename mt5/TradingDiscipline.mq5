@@ -4,9 +4,9 @@
 //|                                                                  |
 //| Every second it:                                                 |
 //|  * reports balance, equity, open positions and the last 36h of   |
-//|    deals to Common\Files\TradingDiscipline\feed.json             |
-//|  * writes the last 90 days of deals to history.json (trade log)  |
-//|  * reads the guard's command.json. When your day is done (max    |
+//|    deals to Common\Files\TradingDiscipline\feed_<login>.json     |
+//|  * writes the last 90 days of deals to history_<login>.json       |
+//|  * reads the guard's command_<login>.json. When your day is done (max    |
 //|    trades, target or daily loss) and you open a NEW trade:       |
 //|      - default: one pop-up warning, nothing is closed            |
 //|      - only if "block_new_trades" is on in the guard's config:   |
@@ -18,7 +18,7 @@
 //| "Algo Trading" on. Without it, the guard still shows your rules. |
 //+------------------------------------------------------------------+
 #property copyright "Trading Discipline"
-#property version   "2.00"
+#property version   "2.10"
 
 #include <Trade\Trade.mqh>
 
@@ -28,14 +28,18 @@ input bool InpBlockNewTrades = true; // allow closing a NEW trade when the guard
 input int  InpBlockSeconds   = 15;   // only a trade younger than this can be blocked
 
 const string DIR      = "TradingDiscipline";
-const string FEED     = "TradingDiscipline\\feed.json";
-const string COMMAND  = "TradingDiscipline\\command.json";
-const string HISTORY  = "TradingDiscipline\\history.json";
+// One set of files per account, so several MT5 windows (several accounts)
+// can run at the same time without mixing their numbers.
+string Login()   { return IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)); }
+string FEED()    { return "TradingDiscipline\\feed_" + Login() + ".json"; }
+string COMMAND() { return "TradingDiscipline\\command_" + Login() + ".json"; }
+string HISTORY() { return "TradingDiscipline\\history_" + Login() + ".json"; }
 
 CTrade trade;
 datetime lastWarn = 0;
 long     blockedIds[];
 int      lastDealCount = -1;
+string   lastLogin = "";
 datetime lastHistory = 0;
 
 int OnInit()
@@ -100,7 +104,7 @@ void WriteHistory(const bool force)
    datetime now = TimeTradeServer();
    if(!HistorySelect(now - InpHistoryDays * 86400, now + 3600)) return;
    int total = HistoryDealsTotal();
-   if(!force && total == lastDealCount) return;
+   if(!force && total == lastDealCount && Login() == lastLogin) return;
    long offset = ServerOffset();
    string s = "{\"login\":\"" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "\",\"deals\":[";
    bool first = true;
@@ -115,11 +119,12 @@ void WriteHistory(const bool force)
       s += DealJson(t, offset);
      }
    s += "],\"utc\":" + IntegerToString((long)TimeGMT()) + "}";
-   int h = FileOpen(HISTORY, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON | FILE_SHARE_READ);
+   int h = FileOpen(HISTORY(), FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON | FILE_SHARE_READ);
    if(h == INVALID_HANDLE) return;
    FileWriteString(h, s);
    FileClose(h);
    lastDealCount = total;
+   lastLogin = Login();
   }
 
 //--- server time minus UTC, rounded to 15 minutes
@@ -179,7 +184,7 @@ void WriteFeed()
      }
    s += "],\"utc\":" + IntegerToString((long)TimeGMT()) + "}";
 
-   int h = FileOpen(FEED, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON | FILE_SHARE_READ);
+   int h = FileOpen(FEED(), FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON | FILE_SHARE_READ);
    if(h == INVALID_HANDLE) return;
    FileWriteString(h, s);
    FileClose(h);
@@ -187,7 +192,7 @@ void WriteFeed()
 
 string ReadCommand()
   {
-   int h = FileOpen(COMMAND, FILE_READ | FILE_TXT | FILE_ANSI | FILE_COMMON | FILE_SHARE_READ | FILE_SHARE_WRITE);
+   int h = FileOpen(COMMAND(), FILE_READ | FILE_TXT | FILE_ANSI | FILE_COMMON | FILE_SHARE_READ | FILE_SHARE_WRITE);
    if(h == INVALID_HANDLE) return "";
    string s = "";
    while(!FileIsEnding(h)) s += FileReadString(h);
